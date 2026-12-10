@@ -296,7 +296,9 @@ whisper.cpp handles arbitrarily long audio internally and reports real
 progress; Parakeet's CLI does neither — its memory grows with input length
 (a 2h25m file measured 20.8 GB resident) and it prints no progress at all —
 so `services/audio-chunks.ts` splits long audio into silence-aware windows
-and `parakeet.ts` runs a small worker pool over them, which is also what
+whose size is capped by available memory (`audio-chunk-plan.ts`). The splitter
+limits concurrent FFmpeg processes, and `parakeet.ts` runs a small worker pool
+over the windows, which is also what
 turns "no progress" into a real, incrementally-climbing percentage. A
 Windows CUDA candidate can be tried by explicitly setting
 `SONASCRIBE_EXPERIMENTAL_CUDA_DIR` to a directory containing both CUDA CLIs

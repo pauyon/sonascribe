@@ -16,8 +16,8 @@ import {
 import { parseTokenTable } from './parakeet-parse'
 import { discardChunks, splitAudio } from './audio-chunks'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
-import { isCaptureActive } from './job-resources'
 import { cudaCandidate, cudaWasUsed, disableCudaCandidate } from './asr-backend'
+import { isCaptureActive } from './job-resources'
 
 /**
  * Runs NVIDIA Parakeet (TDT) via whisper.cpp's parakeet-cli.
@@ -109,7 +109,10 @@ export async function transcribeWithParakeet(
   )
 
   const coreBudget = options.threads ?? Math.max(1, isCaptureActive() ? Math.min(2, cpus().length) : cpus().length)
-  const { workers, threads } = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
+  const planned = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
+  // GPU workers compete for the same VRAM; one process avoids duplicate model loads.
+  const workers = cudaCandidate('parakeet-cli') ? 1 : planned.workers
+  const threads = Math.max(1, Math.floor(coreBudget / workers))
   console.log(`[parakeet] ${workers} worker(s) at ${threads} thread(s) each`)
 
   try {

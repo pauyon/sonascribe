@@ -103,10 +103,11 @@ src/
                                 abort wiring, single-settle guards, rolling stderr tail
       transcription.ts          engine-neutral ASR types + word→segment grouping
       whisper.ts, parakeet.ts   one runner per engine, same TranscribeOptions/TranscriptionResult
-      asr-backend.ts             explicit Windows CUDA trial resolver and CPU fallback guard
                                 shape; parakeet.ts alone needs audio-chunks.ts + parakeet-parse.ts
+      asr-backend.ts            explicit Windows CUDA trial resolver and CPU fallback guard
       audio-chunks.ts           silence-aware splitting for Parakeet's per-file memory ceiling —
                                 also what gives long transcriptions real (not indeterminate) progress
+      audio-chunk-plan.ts       resource-aware window sizing and bounded silence cut planning
       parakeet-parse.ts         parses parakeet-cli's `--print-segments` token table
       models.ts                 resumable ASR model download/inventory (`<userData>/models/`)
       jobs.ts                   serial transcription queue: one job at a time, AbortController
