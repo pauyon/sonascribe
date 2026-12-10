@@ -227,8 +227,11 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
    `jobs.ts` (both share only the plumbing in `job-queue.ts`). The 16 kHz
    resample is handed to the sherpa-onnx diarizer (`diarize.ts`): pyannote
    segmentation finds *when* somebody is speaking, an embedding network
-   clusters *who*, either into a known number of speakers or by a distance
-   threshold (`SPLITTING_PRESETS`). `merge.ts` then aligns the result against
+   clusters *who*, either into a speaker count the user supplied or by a
+   distance threshold (`SPLITTING_PRESETS`, defaulting to `balanced`). Both
+   come in on `speakers:detect` as `SpeakerDetectOptions`, since the count is
+   the one input only the user has; it's an exact target rather than a
+   ceiling, so asking for more people than are talking splits one of them. `merge.ts` then aligns the result against
    the transcript at the **word** level — assigning whole engine segments to a
    speaker would put each switch wherever the ASR engine happened to break a
    sentence, visibly crediting the start of one person's reply to the previous

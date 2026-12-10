@@ -329,8 +329,8 @@ const handlers: Handlers = {
 
   'bundle:import': () => importBundle(),
 
-  'speakers:detect': ({ recordingId }) => {
-    queueSpeakerDetection(recordingId)
+  'speakers:detect': ({ recordingId, numSpeakers, splitting }) => {
+    queueSpeakerDetection(recordingId, { numSpeakers, splitting })
   },
 
   'speakers:cancel': ({ recordingId }) => {

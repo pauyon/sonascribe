@@ -194,6 +194,17 @@ async function buildSpeechFixture(ff) {
   return null
 }
 
+/** Polls one recording until its speaker-detection job leaves the in-flight states. */
+async function waitForSpeakers(client, id, timeoutMs = 600000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const row = await evaluate(client, `window.api.invoke('recordings:get', { id: ${json(id)} })`)
+    if (!['queued', 'detecting'].includes(row.speakerStatus)) return row
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  throw new Error(`speaker detection for ${id} never settled`)
+}
+
 /** Polls one recording until its transcript job leaves the in-flight states. */
 async function waitForTranscript(client, id, timeoutMs = 600000) {
   const deadline = Date.now() + timeoutMs
@@ -772,6 +783,66 @@ if (!engines.length) {
   // resample -> spawn -> parse -> rows, just not recognition quality.
   for (const candidate of runnable) {
     asrRows.push(await checkTranscription(candidate, speech ?? mp3, speech))
+  }
+}
+
+// ---- speaker detection (needs a transcript, and its own sidecar) ----
+
+// Runs against the transcript the section above just produced, so it is
+// skipped for the same reasons plus one of its own: the sherpa-onnx diarizer
+// and its two bundled ONNX models come from `npm run sidecars`, and
+// `speakers:detect` is what reports them missing. An invalid speaker count is
+// rejected before any of that is consulted, so that check needs no sidecar.
+const badCount = await evaluate(client, `
+  window.api.invoke('speakers:detect', { recordingId: ${json(tone.id)}, numSpeakers: 0 })
+    .then(() => 'ACCEPTED').catch((e) => 'REJECTED: ' + e.message)
+`)
+check('speakers:detect rejects a speaker count outside 1..24',
+  String(badCount).startsWith('REJECTED') && /whole number/.test(String(badCount)),
+  json(String(badCount).slice(0, 110)))
+
+if (!asrRows.length) {
+  skip('speaker detection', 'no transcript to detect speakers in')
+} else {
+  const target = asrRows[0]
+  const queued = await evaluate(client, `
+    window.api.invoke('speakers:detect', { recordingId: ${json(target)}, numSpeakers: 2 })
+      .then(() => 'QUEUED').catch((e) => 'REJECTED: ' + e.message)
+  `)
+  if (String(queued).startsWith('REJECTED')) {
+    // "helper is missing" / "models are missing" is a machine without the
+    // sidecar, not a failure; anything else is a real rejection.
+    const missing = /missing/.test(String(queued))
+    if (missing) skip('speaker detection', String(queued).replace('REJECTED: ', ''))
+    else check('speakers:detect queues a job', false, json(String(queued).slice(0, 110)))
+  } else {
+    const detected = await waitForSpeakers(client, target)
+    check('speaker detection reaches ready', detected.speakerStatus === 'ready',
+      `status=${detected.speakerStatus} err=${detected.speakerError ?? ''}`)
+
+    const speakerRows = await evaluate(client,
+      `window.api.invoke('speakers:list', { recordingId: ${json(target)} })`)
+    check('speakers:list returns the detected speakers', speakerRows.length > 0,
+      json(speakerRows.map((s) => s.displayName)))
+
+    const attributed = await evaluate(client,
+      `window.api.invoke('transcript:get', { recordingId: ${json(target)} })`)
+    check('detection attributes transcript lines to a speaker',
+      attributed.some((u) => u.speaker?.id),
+      `${attributed.filter((u) => u.speaker?.id).length}/${attributed.length} lines attributed`)
+
+    // The rename survives re-detection claim in CLAUDE.md's core flow.
+    const first = speakerRows[0]
+    await evaluate(client,
+      `window.api.invoke('speakers:rename', ${json({ id: first.id, displayName: 'Smoke Speaker' })})`)
+    await evaluate(client,
+      `window.api.invoke('speakers:detect', { recordingId: ${json(target)}, numSpeakers: 2 })`)
+    await waitForSpeakers(client, target)
+    const afterRerun = await evaluate(client,
+      `window.api.invoke('speakers:list', { recordingId: ${json(target)} })`)
+    check('a renamed speaker survives re-running detection',
+      afterRerun.some((s) => s.displayName === 'Smoke Speaker'),
+      json(afterRerun.map((s) => s.displayName)))
   }
 }
 

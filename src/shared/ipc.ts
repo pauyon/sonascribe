@@ -17,6 +17,7 @@ import type {
   Platform,
   Recording,
   Speaker,
+  SpeakerDetectOptions,
   Utterance
 } from './types'
 import type { AsrEngine, ModelDownloadProgress, ModelStatus } from './models'
@@ -387,9 +388,14 @@ export interface ApiSchema {
    * Queues speaker detection for a recording — only meaningful once it has
    * a transcript, and re-runnable afterward. Same synchronous-claim-then-
    * validate shape as `transcript:start`.
+   *
+   * The options are what the user knows and the diarizer cannot work out:
+   * how many people are on the recording, or which way to lean when that is
+   * unknown. Omitting both runs the `balanced` preset, which is what a
+   * first, one-click detection does.
    */
   'speakers:detect': {
-    request: { recordingId: string }
+    request: { recordingId: string } & SpeakerDetectOptions
     response: void
   }
   'speakers:cancel': {

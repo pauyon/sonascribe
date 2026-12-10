@@ -37,6 +37,31 @@ export type TranscriptStatus = 'none' | 'queued' | 'transcribing' | 'ready' | 'f
  */
 export type SpeakerStatus = 'none' | 'queued' | 'detecting' | 'ready' | 'failed'
 
+/**
+ * How eagerly to split voices into separate speakers when the count isn't
+ * known. Lives here rather than beside the thresholds it maps to
+ * (`services/diarize.ts`'s `SPLITTING_PRESETS`) because the renderer offers
+ * the choice and `shared/` is the only place both sides can import from.
+ */
+export type SpeakerSplitting = 'merge' | 'balanced' | 'split'
+
+/**
+ * What the user can say about a recording before detection runs.
+ *
+ * Both are optional and `numSpeakers` wins where both are given: a count is
+ * strictly better information than a distance threshold, and the diarizer
+ * treats the two as mutually exclusive flags anyway.
+ */
+export interface SpeakerDetectOptions {
+  /**
+   * Speaker count, for when the user knows it. An exact target rather than a
+   * limit: ask for more people than are talking and one of them is split
+   * across the surplus clusters, so only offer it as a definite number.
+   */
+  numSpeakers?: number | null
+  splitting?: SpeakerSplitting
+}
+
 /** A non-destructive trim region, in the original file's own time. */
 export interface Cut {
   startMs: number
