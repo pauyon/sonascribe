@@ -255,7 +255,12 @@ function artifactsFor(os, arch) {
 async function download(url, dest) {
   lockedAsset(url)
   const headers = url.startsWith('https://api.github.com/')
-    ? { Accept: 'application/octet-stream', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'SonaScribe' }
+    ? {
+        Accept: 'application/octet-stream',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'SonaScribe',
+        ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {})
+      }
     : undefined
   const res = await fetch(url, { redirect: 'follow', headers })
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`)

@@ -42,6 +42,8 @@ jobs:
       # Downloads ffmpeg + whisper.cpp/parakeet + sherpa-onnx for win-x64 into
       # resources/bin/win/ - native binaries, not committed, per the README.
       - run: npm run sidecars
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       # electron-builder auto-detects "publish" when it sees a CI environment
       # plus a tag matching the version - it would otherwise try to publish to
@@ -79,6 +81,8 @@ jobs:
       # Sidecars are fetched for the host architecture. Mac ASR CLIs are not
       # bundled; users can install a compatible CLI on PATH.
       - run: npm run sidecars
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       # No Authenticode/Apple credentials are configured as repo secrets, so
       # this produces an unsigned, unnotarized build. Setting this explicitly
@@ -112,6 +116,8 @@ jobs:
       - run: npm ci
       - run: npm run test:safety
       - run: npm run sidecars
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm run dist:linux -- --publish never
 
       - name: Attach AppImage to the release
