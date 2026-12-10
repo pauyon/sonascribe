@@ -12,7 +12,7 @@ artifact SHA-256 hashes, and any failed screen or console message.
 | --- | --- |
 | Windows x64 (this host) | `npm ci`, build, 33 safety tests, 73 live smoke checks, isolated bundle restore, and a 4 GiB RF64 seek passed. The final installer build is tracked in `docs/implementation-progress.md`. |
 | NVIDIA RTX 3050 Ti | Pinned CUDA 12.4 CLI loaded the GPU. Three short LibriSpeech clips had identical WER to CPU; a 44.7 s repeated speech fixture took 1.40 s median on CUDA versus 2.15 s on CPU/BLAS, with 3/129 errors and ordered segment timestamps on each. A synthetic 10-minute fixture took 27.4 s median versus 71.5 s for CPU/BLAS. This does not justify a default for other models or hardware. |
-| macOS arm64 / x64 | Not run. The release workflow now builds one architecture per matching runner. ASR CLI requires an independently installed compatible binary on PATH. |
+| macOS arm64 / x64 | Owner reports the automated macOS runner passed with no errors on one unspecified Mac. No result bundle, tested commit, architecture or DMG hash was provided; manual install, capture, ASR and upgrade checks were not run. Both architectures still need traceable evidence. ASR CLI requires an independently installed compatible binary on PATH. |
 | Linux x64 | Not run. The release workflow has a Linux AppImage job. |
 | Radeon RX 7900 XT | Not run. The pinned whisper.cpp release has no prebuilt Vulkan CLI. |
 

@@ -50,14 +50,13 @@ Tools. Keep any personal SonaScribe library closed. The runner creates a fresh
 app profile under ignored `.smoke-cache/`; it never points at the normal
 profile. It will replace `node_modules` in this clone with `npm ci`.
 
-This candidate branch is local until its owner approves a push. If it is
-transferred as a Git bundle, copy the bundle to the Mac, start from a clone
-containing `main`, then fetch and switch to the candidate:
+The candidate branch is available from `origin`. Fetch it and check the
+commit printed by the runner before comparing results:
 
 ```sh
-git fetch /path/to/sonascribe-rev2-release-candidate.bundle \
-  refs/heads/codex/sonascribe-rev2-release-candidate:refs/heads/codex/sonascribe-rev2-release-candidate
+git fetch origin
 git switch codex/sonascribe-rev2-release-candidate
+git pull --ff-only
 ```
 
 ```sh
@@ -75,6 +74,7 @@ The smoke suite now reports **SKIP** for each ASR engine without a downloaded
 model and for speaker detection without a transcript; a passing total with
 skips is not evidence those paths work on the Mac. Include those SKIP lines
 when returning results.
+
 The live smoke uses CDP port 9222 and stops only the Electron process it
 started. If that port is in use, close the other listener and rerun. Logs and
 generated media remain in `.smoke-cache/` and are not committed.
