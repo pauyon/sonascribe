@@ -23,7 +23,7 @@
 
 import { createReadStream, createWriteStream } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat, copyFile, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat, lstat, copyFile, readFile, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { execFile } from 'node:child_process'
@@ -32,6 +32,7 @@ import { createGunzip } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validateArchiveListing } from './archive-safety.mjs'
 
 const exec = promisify(execFile)
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -118,6 +119,7 @@ async function installedFilesMatch(markerPath, targetDir, artifact) {
  * @property {string} [licenseMember] License file inside an archive to retain beside its model.
  * @property {string} [licenseName] Name for that retained license file.
  * @property {string} [sentinel]    File whose presence means this artifact is already installed.
+ * @property {boolean} [allowLocalLinks] Permit validated in-archive library aliases.
  * @property {'bin'|'models'} [dest] Destination directory; defaults to 'bin'.
  */
 
@@ -212,7 +214,8 @@ function artifactsFor(os, arch) {
       name: 'whisper-cli',
       url: whisper(asset),
       kind: 'tarxz',
-      members: ['whisper-cli', 'parakeet-cli', '*.so', '*.so.1'],
+      members: ['whisper-cli', 'parakeet-cli', '*.so*'],
+      allowLocalLinks: true,
       sentinel: 'whisper-cli'
     }
     if (arch === 'arm64') return [ffmpeg, whisperCli, ...modelArtifacts()]
@@ -260,18 +263,10 @@ async function download(url, dest) {
   await verifyDownload(dest, url)
 }
 
-async function validateArchive(tarBin, archivePath) {
+async function validateArchive(tarBin, archivePath, allowLocalLinks) {
   const { stdout: names } = await exec(tarBin, ['-tf', archivePath], { maxBuffer: 16 * 1024 * 1024 })
-  for (const raw of names.split(/\r?\n/).filter(Boolean)) {
-    const name = raw.replaceAll('\\', '/')
-    if (name.startsWith('/') || name.includes(':') || name.split('/').includes('..') || name.includes('\0')) {
-      throw new Error(`Unsafe archive path: ${raw}`)
-    }
-  }
   const { stdout: detailed } = await exec(tarBin, ['-tvf', archivePath], { maxBuffer: 16 * 1024 * 1024 })
-  for (const line of detailed.split(/\r?\n/).filter(Boolean)) {
-    if (line[0] !== '-' && line[0] !== 'd') throw new Error('Archive contains a link or special file')
-  }
+  validateArchiveListing(names, detailed, allowLocalLinks)
 }
 
 /** Recursively locate a file by exact name. Archive layouts vary between builds. */
@@ -296,9 +291,9 @@ async function findMatching(dir, patterns, found = []) {
       await findMatching(full, patterns, found)
       continue
     }
-    const hit = patterns.some((p) =>
-      p.startsWith('*.') ? entry.name.endsWith(p.slice(1)) : entry.name === p
-    )
+    const hit = patterns.some((p) => p.startsWith('*.') && p.endsWith('*')
+      ? entry.name.endsWith(p.slice(1, -1)) || entry.name.includes(`${p.slice(1, -1)}.`)
+      : p.startsWith('*.') ? entry.name.endsWith(p.slice(1)) : entry.name === p)
     if (hit) found.push(full)
   }
   return found
@@ -332,7 +327,7 @@ async function extract(artifact, archivePath, workDir, destPath, targetDir) {
     process.platform === 'win32'
       ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
       : 'tar'
-  await validateArchive(tarBin, archivePath)
+  await validateArchive(tarBin, archivePath, artifact.allowLocalLinks ?? false)
   await exec(tarBin, ['-xf', archivePath, '-C', workDir])
 
   if (artifact.members) {
@@ -357,7 +352,11 @@ async function extract(artifact, archivePath, workDir, destPath, targetDir) {
     const installed = []
     for (const file of selected.values()) {
       const target = join(targetDir, basename(file))
-      await moveFile(file, target)
+      // Dereference validated library aliases. Flat packaging cannot rely on
+      // the archive's directory layout, and regular files survive platforms
+      // that cannot create symlinks during installation.
+      await copyFile(file, target)
+      if (!(await lstat(target)).isFile()) throw new Error(`Expected regular file: ${basename(target)}`)
       installed.push(target)
     }
     return installed
