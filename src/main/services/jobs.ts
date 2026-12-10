@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import { defaultModelForEngine, DEFAULT_ENGINE, findModel } from '@shared/models'
 import { getRecording, setSpeakerStatus, setTranscriptComplete, setTranscriptStatus } from '../db/recordings'
 import { saveTranscript } from '../db/transcript'
@@ -144,11 +145,16 @@ export function queueTranscription(recordingId: string): void {
   const sourcePath = recording.sourcePath
 
   const controller = new AbortController()
+  const queuedAt = performance.now()
   setTranscriptStatus(recordingId, 'queued')
   publishRecording(recordingId)
 
   const run = async (): Promise<void> => {
     if (controller.signal.aborted) return
+
+    const startedAt = performance.now()
+    const stages: Record<string, number> = {}
+    let outcome: 'complete' | 'failed' | 'cancelled' = 'failed'
 
     setTranscriptStatus(recordingId, 'transcribing')
     publishRecording(recordingId)
@@ -157,14 +163,19 @@ export function queueTranscription(recordingId: string): void {
     const asrTempPath = join(tmpdir(), `sonascribe-asr-${randomUUID()}.wav`)
 
     try {
+      let stageStart = performance.now()
       const modelPath = await resolveModelPath(modelId)
+      stages.verifyModelMs = Math.round(performance.now() - stageStart)
       if (!modelPath) throw new JobError(`${spec.label} is not downloaded yet`)
       if (controller.signal.aborted) return
 
+      stageStart = performance.now()
       await resampleForAsr(sourcePath, asrTempPath, controller.signal)
+      stages.resampleMs = Math.round(performance.now() - stageStart)
       if (controller.signal.aborted) return
 
       const runner = engine === 'parakeet' ? transcribeWithParakeet : transcribeWithWhisper
+      stageStart = performance.now()
       const result = await runner({
         wavPath: asrTempPath,
         modelPath,
@@ -172,6 +183,7 @@ export function queueTranscription(recordingId: string): void {
         onProgress: (fraction) => progress(recordingId, fraction),
         signal: controller.signal
       })
+      stages.inferenceMs = Math.round(performance.now() - stageStart)
       if (controller.signal.aborted) return
 
       if (result.segments.length === 0) {
@@ -180,6 +192,7 @@ export function queueTranscription(recordingId: string): void {
         )
       }
 
+      stageStart = performance.now()
       saveTranscript(recordingId, result.segments)
       triggerReindex(recordingId)
       // A fresh transcription means entirely new utterance rows — whatever
@@ -193,9 +206,12 @@ export function queueTranscription(recordingId: string): void {
         result.language ?? (language === 'auto' ? null : language),
         buildPreview(result.segments)
       )
+      stages.saveMs = Math.round(performance.now() - stageStart)
       publishRecording(recordingId)
+      outcome = 'complete'
     } catch (err) {
       if (controller.signal.aborted) {
+        outcome = 'cancelled'
         // Cancelled — nothing to show, and the recording can simply be
         // retranscribed from scratch.
         setTranscriptStatus(recordingId, 'none')
@@ -216,6 +232,16 @@ export function queueTranscription(recordingId: string): void {
       publishRecording(recordingId)
     } finally {
       await rm(asrTempPath, { force: true }).catch(() => undefined)
+      if (controller.signal.aborted) outcome = 'cancelled'
+      console.info('[transcription] timing', JSON.stringify({
+        engine,
+        modelId,
+        durationMs: recording.durationMs,
+        outcome,
+        queueWaitMs: Math.round(startedAt - queuedAt),
+        totalMs: Math.round(performance.now() - startedAt),
+        ...stages
+      }))
     }
   }
 

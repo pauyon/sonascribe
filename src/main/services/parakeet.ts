@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { cpus, freemem, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import { resolveSidecar } from './sidecars'
 import { runFfmpegCapture, baseArgs, ASR_CHANNELS, ASR_SAMPLE_RATE } from './ffmpeg'
 import { measureLevels, SILENCE_PEAK_THRESHOLD } from './peaks'
@@ -85,10 +86,21 @@ function planWorkers(chunkMs: number, coreBudget: number): { workers: number; th
 export async function transcribeWithParakeet(
   options: TranscribeOptions
 ): Promise<TranscriptionResult> {
+  const splitStartedAt = performance.now()
   const chunks = await splitAudio(options.wavPath, { signal: options.signal })
+  const splitMs = Math.round(performance.now() - splitStartedAt)
 
   if (chunks.length === 1) {
-    return sweepTail(options, await transcribeOneFile(options))
+    const inferenceStartedAt = performance.now()
+    const firstPass = await transcribeOneFile(options)
+    const inferenceMs = Math.round(performance.now() - inferenceStartedAt)
+    const tailStartedAt = performance.now()
+    const result = await sweepTail(options, firstPass)
+    console.info('[parakeet] timing', JSON.stringify({
+      chunks: 1, workers: 1, splitMs, inferenceMs,
+      tailMs: Math.round(performance.now() - tailStartedAt)
+    }))
+    return result
   }
 
   console.log(
@@ -100,6 +112,7 @@ export async function transcribeWithParakeet(
   console.log(`[parakeet] ${workers} worker(s) at ${threads} thread(s) each`)
 
   try {
+    const inferenceStartedAt = performance.now()
     // Results are held by index rather than appended, so the order of the
     // transcript never depends on which worker happened to finish first.
     const results: Array<TranscriptionResult | null> = new Array(chunks.length).fill(null)
@@ -148,6 +161,7 @@ export async function transcribeWithParakeet(
     }
 
     await Promise.all(Array.from({ length: workers }, () => worker()))
+    const inferenceMs = Math.round(performance.now() - inferenceStartedAt)
     if (failure != null) throw failure
     if (options.signal?.aborted) throw new Error('Aborted')
 
@@ -168,7 +182,13 @@ export async function transcribeWithParakeet(
     }
 
     options.onProgress?.(1)
-    return sweepTail(options, { language: null, segments: groupWordsIntoSegments(words) })
+    const tailStartedAt = performance.now()
+    const result = await sweepTail(options, { language: null, segments: groupWordsIntoSegments(words) })
+    console.info('[parakeet] timing', JSON.stringify({
+      chunks: chunks.length, workers, threads, splitMs, inferenceMs,
+      tailMs: Math.round(performance.now() - tailStartedAt)
+    }))
+    return result
   } finally {
     await discardChunks(chunks, options.wavPath)
   }
