@@ -1,6 +1,6 @@
 /**
  * Reproducible, opt-in speech benchmark for LibriSpeech chapter transcripts.
- * Example: node scripts/benchmark-speech.mjs --model <ggml-model> \
+ * Example: node scripts/benchmark-speech.mjs --engine whisper --model <ggml-model> \
  *   --references <chapter.trans.txt> --fixture <id.wav> --out <report.json>
  * Add --exe <whisper-cli> for a candidate binary and --expect-gpu to reject
  * silent CPU fallback. Fixtures and model are local; nothing is uploaded.
@@ -13,6 +13,7 @@ import { cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { readWavHeader } from './lib/wav-header.mjs'
+import { parseTokenTable } from '../src/main/services/parakeet-parse.ts'
 
 function argsFor(flag) {
   const result = []
@@ -21,17 +22,19 @@ function argsFor(flag) {
 }
 
 const model = argsFor('--model')[0]
+const engine = argsFor('--engine')[0] ?? 'whisper'
 const references = argsFor('--references')[0]
 const fixtures = argsFor('--fixture')
 const out = argsFor('--out')[0]
 const runs = Number(argsFor('--runs')[0] ?? 3)
 const threads = Number(argsFor('--threads')[0] ?? Math.max(1, Math.min(8, cpus().length - 2)))
 const expectGpu = process.argv.includes('--expect-gpu')
-const defaultExe = resolve('resources/bin', { win32: 'win/whisper-cli.exe', darwin: 'mac/whisper-cli', linux: 'linux/whisper-cli' }[platform()])
+const binary = `${engine}-cli${platform() === 'win32' ? '.exe' : ''}`
+const defaultExe = resolve('resources/bin', { win32: 'win', darwin: 'mac', linux: 'linux' }[platform()], binary)
 const exe = resolve(argsFor('--exe')[0] ?? defaultExe)
-if (!model || !references || fixtures.length === 0 || !out || !Number.isInteger(runs) || runs < 1 ||
+if (!['whisper', 'parakeet'].includes(engine) || !model || !references || fixtures.length === 0 || !out || !Number.isInteger(runs) || runs < 1 ||
     !Number.isInteger(threads) || threads < 1) {
-  throw new Error('Usage: benchmark-speech --model PATH --references chapter.trans.txt --fixture ID.wav [--fixture ID.wav...] --out REPORT.json [--exe whisper-cli] [--runs 3] [--threads N] [--expect-gpu]')
+  throw new Error('Usage: benchmark-speech --engine whisper|parakeet --model PATH --references chapter.trans.txt --fixture ID.wav [--fixture ID.wav...] --out REPORT.json [--exe CLI] [--runs 3] [--threads N] [--expect-gpu]')
 }
 
 async function sha256(path) {
@@ -74,32 +77,44 @@ try {
       reference, runs: [] }
     for (let run = 0; run < runs; run++) {
       const outputBase = join(temp, `result-${results.length}-${run}`)
-      let stderr = ''
+      let output = ''
       const start = performance.now()
-      const child = spawn(exe, ['-m', resolve(model), '-f', wav, '-l', 'en', '-t', String(threads),
-        '-ojf', '-of', outputBase, '-pp', '-sow'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-      child.stderr.on('data', (block) => { stderr = (stderr + block.toString()).slice(-40_000) })
+      const args = engine === 'whisper'
+        ? ['-m', resolve(model), '-f', wav, '-l', 'en', '-t', String(threads), '-ojf', '-of', outputBase, '-pp', '-sow']
+        : ['-m', resolve(model), '-f', wav, '-t', String(threads), '-ps']
+      const child = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      child.stdout.on('data', (block) => { output += block.toString() })
+      child.stderr.on('data', (block) => { output += block.toString() })
       const code = await new Promise((resolveCode, reject) => {
         child.once('error', reject)
         child.once('close', resolveCode)
       })
-      if (code !== 0) throw new Error(`${exe} exited ${code}: ${stderr.slice(-2000)}`)
+      if (code !== 0) throw new Error(`${exe} exited ${code}: ${output.slice(-2000)}`)
       const wallMs = Math.round(performance.now() - start)
-      const parsed = JSON.parse(await readFile(`${outputBase}.json`, 'utf8'))
-      const segments = parsed.transcription ?? []
-      const hypothesis = segments.map((segment) => segment.text).join(' ').trim()
+      const segments = engine === 'whisper'
+        ? (JSON.parse(await readFile(`${outputBase}.json`, 'utf8')).transcription ?? [])
+        : null
+      const parakeetWords = engine === 'parakeet' ? parseTokenTable(output) : null
+      const hypothesis = engine === 'whisper'
+        ? segments.map((segment) => segment.text).join(' ').trim()
+        : parakeetWords.map((word) => word.text).join(' ').trim()
       const refWords = words(reference)
       const hypothesisWords = words(hypothesis)
       const errors = editDistance(refWords, hypothesisWords)
-      const timestampOrderValid = segments.every((segment, index) =>
-        segment.offsets?.from >= 0 && segment.offsets?.to >= segment.offsets.from &&
-        (index === 0 || segment.offsets.from >= segments[index - 1].offsets.from))
-      const gpuDetected = /loaded (?:CUDA|Vulkan|Metal) backend|whisper_backend_init_gpu: device \d+: (?:CUDA|Vulkan|Metal)/i.test(stderr)
+      const timestampOrderValid = engine === 'whisper'
+        ? segments.every((segment, index) =>
+          segment.offsets?.from >= 0 && segment.offsets?.to >= segment.offsets.from &&
+          (index === 0 || segment.offsets.from >= segments[index - 1].offsets.from))
+        : parakeetWords.every((word, index) =>
+          word.startMs >= 0 && word.endMs >= word.startMs &&
+          (index === 0 || word.startMs >= parakeetWords[index - 1].startMs))
+      const gpuDetected = /loaded (?:CUDA|Vulkan|Metal) backend|whisper_backend_init_gpu: device \d+: (?:CUDA|Vulkan|Metal)|using (?:CUDA|Vulkan|Metal)\d* backend/i.test(output)
       if (expectGpu && !gpuDetected) throw new Error('Candidate silently used CPU; GPU backend was not loaded')
+      if (engine === 'parakeet' && parakeetWords.length === 0) throw new Error('Parakeet produced no parsed words')
       entry.runs.push({ run: run + 1, wallMs, rtf: wallMs / info.durationMs,
         gpuDetected, hypothesis, referenceWords: refWords.length, wordErrors: errors,
         wer: errors / refWords.length, timestampOrderValid,
-        modelLoadMs: Number(stderr.match(/load time\s*=\s*([\d.]+) ms/)?.[1] ?? NaN) || null })
+        modelLoadMs: Number(output.match(/load time\s*=\s*([\d.]+) ms/)?.[1] ?? NaN) || null })
     }
     const times = entry.runs.map((run) => run.wallMs).sort((a, b) => a - b)
     entry.medianWallMs = times[Math.floor(times.length / 2)]
@@ -107,7 +122,7 @@ try {
     results.push(entry)
     console.log(`${id}: median ${entry.medianWallMs} ms, WER ${entry.runs[0].wer.toFixed(3)}, GPU ${entry.runs[0].gpuDetected}`)
   }
-  const report = { createdAt: new Date().toISOString(), corpus: 'LibriSpeech test-clean (CC BY 4.0)',
+  const report = { createdAt: new Date().toISOString(), corpus: 'LibriSpeech test-clean (CC BY 4.0)', engine,
     platform: platform(), osRelease: release(), cpu: cpus()[0]?.model ?? null,
     totalMemoryBytes: totalmem(), threads, exe: basename(exe), exeSha256: await sha256(exe),
     model: basename(model), modelSha256: await sha256(resolve(model)),

@@ -17,6 +17,7 @@ import { parseTokenTable } from './parakeet-parse'
 import { discardChunks, splitAudio } from './audio-chunks'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
 import { isCaptureActive } from './job-resources'
+import { cudaCandidate, cudaWasUsed, disableCudaCandidate } from './asr-backend'
 
 /**
  * Runs NVIDIA Parakeet (TDT) via whisper.cpp's parakeet-cli.
@@ -334,33 +335,48 @@ async function transcribeOneFile(options: TranscribeOptions): Promise<Transcript
   const { wavPath, modelPath, onProgress, signal } = options
   const threads = options.threads ?? defaultThreads()
 
-  let output = ''
+  const run = async (exe: string, requireCuda: boolean): Promise<TranscriptWord[]> => {
+    let output = ''
+    const { code, signalName, stderrTail } = await runManagedProcess({
+      exe,
+      args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps'],
+      signal,
+      // No progress is reported, so signal indeterminate work rather than
+      // leaving the UI showing nothing at all.
+      onStart: () => onProgress?.(null),
+      // The table goes to stdout on some builds and stderr on others; collect
+      // both and let the line parser pick out what it recognises.
+      onStdout: (text) => { output += text },
+      onStderr: (text) => { output += text }
+    })
 
-  const { code, signalName, stderrTail } = await runManagedProcess({
-    exe: resolveSidecar('parakeet-cli'),
-    args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps'],
-    signal,
-    // No progress is reported, so signal indeterminate work rather than
-    // leaving the UI showing nothing at all.
-    onStart: () => onProgress?.(null),
-    // The table goes to stdout on some builds and stderr on others; collect
-    // both and let the line parser pick out what it recognises.
-    onStdout: (text) => {
-      output += text
-    },
-    onStderr: (text) => {
-      output += text
+    if (code !== 0) {
+      throw new SidecarProcessError(
+        `parakeet-cli exited with ${signalName ? `signal ${signalName}` : `code ${code}`}`,
+        usefulStderr(stderrTail)
+      )
     }
-  })
-
-  if (code !== 0) {
-    throw new SidecarProcessError(
-      `parakeet-cli exited with ${signalName ? `signal ${signalName}` : `code ${code}`}`,
-      usefulStderr(stderrTail)
-    )
+    if (requireCuda && !cudaWasUsed(output)) throw new Error('CUDA backend was not initialized')
+    const words = parseTokenTable(output)
+    if (requireCuda && words.length === 0) throw new Error('CUDA candidate returned no words')
+    return words
   }
 
-  const words = parseTokenTable(output)
+  let words: TranscriptWord[] | null = null
+  const candidate = cudaCandidate('parakeet-cli')
+  if (candidate) {
+    try {
+      words = await run(candidate, true)
+      console.info('[asr] parakeet backend: CUDA')
+    } catch (err) {
+      if (signal?.aborted) throw err
+      disableCudaCandidate('parakeet', err)
+    }
+  }
+  if (words === null) {
+    words = await run(resolveSidecar('parakeet-cli'), false)
+    console.info('[asr] parakeet backend: CPU')
+  }
 
   onProgress?.(1)
   return {

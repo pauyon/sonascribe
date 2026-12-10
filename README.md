@@ -290,12 +290,21 @@ other sidecar. Models are GGML files, 78 MB to 1.6 GB, downloaded on demand
 size, SHA-256, and magic-byte checks — `shared/models.ts` is a
 short, curated catalogue rather than the full upstream model zoo, so picking
 one doesn't require already knowing what a quantized GGML file is.
+An unchanged model's successful integrity check is cached for the app session
+using its file identity, size and change times; a changed file is hashed again.
 whisper.cpp handles arbitrarily long audio internally and reports real
 progress; Parakeet's CLI does neither — its memory grows with input length
 (a 2h25m file measured 20.8 GB resident) and it prints no progress at all —
 so `services/audio-chunks.ts` splits long audio into silence-aware windows
 and `parakeet.ts` runs a small worker pool over them, which is also what
 turns "no progress" into a real, incrementally-climbing percentage. A
+Windows CUDA candidate can be tried by explicitly setting
+`SONASCRIBE_EXPERIMENTAL_CUDA_DIR` to a directory containing both CUDA CLIs
+and their DLLs. `services/asr-backend.ts` verifies that CUDA initialized;
+either engine retries the bundled CPU CLI if the candidate fails. Normal
+installs use the pinned CPU build. Pipeline stage timings are logged without
+audio paths or transcript text; see `docs/benchmarks/README.md` for the
+reproducible speech comparison. A
 transcript is stored as `utterances`/`words`; `TranscriptPanel.tsx` groups a
 long utterance's words into ~160-character paragraphs for display (split
 only at sentence ends) without touching the stored row, so one five-minute
