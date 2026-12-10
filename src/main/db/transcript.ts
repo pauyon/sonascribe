@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { TranscriptSegment } from '../services/transcription'
 import type { MergedUtterance } from '../services/merge'
 import type { TranscriptWord, Utterance } from '@shared/types'
+import { alignEditedWords } from './edited-words'
 import { getDb } from './index'
 
 /**
@@ -19,6 +20,7 @@ interface UtteranceRow {
   start_ms: number
   end_ms: number
   text: string
+  edited: number
   confidence: number | null
   speaker_id: string | null
   speaker_name: string | null
@@ -34,7 +36,7 @@ interface WordRow {
 }
 
 const UTTERANCE_SELECT = `
-  SELECT u.id, u.recording_id, u.start_ms, u.end_ms, u.text, u.confidence,
+  SELECT u.id, u.recording_id, u.start_ms, u.end_ms, u.text, u.edited, u.confidence,
          u.speaker_id, s.display_name AS speaker_name, s.color AS speaker_color
   FROM utterances u
   LEFT JOIN speakers s ON s.id = u.speaker_id
@@ -71,7 +73,11 @@ export function getUtterances(recordingId: string): Utterance[] {
     endMs: row.end_ms,
     text: row.text,
     confidence: row.confidence,
-    words: wordsByUtterance.get(row.id) ?? [],
+    // Older hand edits deleted their word rows. Give those existing lines an
+    // approximate follow-along immediately, without rewriting user data.
+    words: wordsByUtterance.get(row.id) ?? (row.edited
+      ? alignEditedWords([], row.text, row.start_ms, row.end_ms)
+      : []),
     speaker: row.speaker_id
       ? { id: row.speaker_id, name: row.speaker_name ?? '', color: row.speaker_color ?? '#667085' }
       : null
@@ -80,49 +86,47 @@ export function getUtterances(recordingId: string): Utterance[] {
 
 /**
  * Every word in a recording's transcript, flat and time-ordered — what
- * speaker detection re-segments from. Utterances themselves are already
- * ordered by `start_ms` and each utterance's own words are chronological, so
- * a plain join in word order is enough; no separate sort is needed.
+ * speaker detection re-segments from. This includes estimated timings for
+ * older hand edits whose word rows were deleted by previous versions.
  */
 export function getAllWords(recordingId: string): TranscriptWord[] {
-  const rows = getDb()
-    .prepare(
-      `SELECT w.start_ms, w.end_ms, w.text, w.probability
-       FROM words w
-       JOIN utterances u ON u.id = w.utterance_id
-       WHERE u.recording_id = ?
-       ORDER BY w.start_ms`
-    )
-    .all(recordingId) as unknown as Array<{ start_ms: number; end_ms: number; text: string; probability: number | null }>
-  return rows.map((row) => ({
-    startMs: row.start_ms,
-    endMs: row.end_ms,
-    text: row.text,
-    probability: row.probability ?? 1
-  }))
+  return getUtterances(recordingId)
+    .flatMap((utterance) => utterance.words)
+    .sort((a, b) => a.startMs - b.startMs)
 }
 
 /**
- * Hand-corrects one utterance's text. Its words are cleared rather than left
- * in place: they're per-word ASR timings for the *old* wording, so keeping
- * them would highlight the wrong word as playback passes through the line —
- * `getUtterances`'s existing words.length fallback then renders the edited
- * text as a plain paragraph, same as a line that never had word data. Marked
- * `edited` so a later pass can tell this line's text came from a person, not
- * the ASR — part of the schema from before this app was stripped down,
- * unused until now.
+ * Hand-corrects one utterance's text. The corrected words keep the original
+ * spans when their count is unchanged; added or removed words get estimated
+ * spans anchored to unchanged words. `edited` distinguishes human text from
+ * the ASR and lets older edits without word rows regain approximate timing.
  */
 /** Returns the owning recording's id, so a caller can trigger a knowledge-base reindex without a second query. */
 export function updateUtteranceText(utteranceId: string, text: string): string {
   const db = getDb()
   db.exec('BEGIN')
   try {
-    const utterance = db.prepare('SELECT recording_id FROM utterances WHERE id = ?').get(utteranceId) as unknown as
-      | { recording_id: string }
+    const utterance = db.prepare('SELECT recording_id, start_ms, end_ms FROM utterances WHERE id = ?').get(utteranceId) as unknown as
+      | { recording_id: string; start_ms: number; end_ms: number }
       | undefined
     if (!utterance) throw new Error('That line no longer exists')
 
+    const previous = db.prepare(
+      'SELECT text, start_ms, end_ms, probability FROM words WHERE utterance_id = ? ORDER BY start_ms'
+    ).all(utteranceId) as unknown as Array<{ text: string; start_ms: number; end_ms: number; probability: number | null }>
+    const aligned = alignEditedWords(previous.map((word) => ({
+      text: word.text,
+      startMs: word.start_ms,
+      endMs: word.end_ms,
+      probability: word.probability ?? 1
+    })), text, utterance.start_ms, utterance.end_ms)
     db.prepare('DELETE FROM words WHERE utterance_id = ?').run(utteranceId)
+    const insertWord = db.prepare(
+      'INSERT INTO words (id, utterance_id, start_ms, end_ms, text, probability) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    for (const word of aligned) {
+      insertWord.run(randomUUID(), utteranceId, word.startMs, word.endMs, word.text, word.probability)
+    }
     db.prepare('UPDATE utterances SET text = ?, edited = 1 WHERE id = ?').run(text, utteranceId)
     db.exec('COMMIT')
     return utterance.recording_id
@@ -150,13 +154,29 @@ export function splitUtterance(utteranceId: string, wordIndex: number): string {
   db.exec('BEGIN')
   try {
     const utterance = db
-      .prepare('SELECT recording_id, speaker_id, confidence FROM utterances WHERE id = ?')
-      .get(utteranceId) as unknown as { recording_id: string; speaker_id: string | null; confidence: number | null } | undefined
+      .prepare('SELECT recording_id, speaker_id, confidence, start_ms, end_ms, text, edited FROM utterances WHERE id = ?')
+      .get(utteranceId) as unknown as {
+        recording_id: string; speaker_id: string | null; confidence: number | null
+        start_ms: number; end_ms: number; text: string; edited: number
+      } | undefined
     if (!utterance) throw new Error('That line no longer exists')
 
-    const words = db
-      .prepare('SELECT id, start_ms, end_ms, text FROM words WHERE utterance_id = ? ORDER BY start_ms')
-      .all(utteranceId) as unknown as Array<{ id: string; start_ms: number; end_ms: number; text: string }>
+    const selectWords = db.prepare('SELECT id, start_ms, end_ms, text FROM words WHERE utterance_id = ? ORDER BY start_ms')
+    let words = selectWords.all(utteranceId) as unknown as Array<{
+      id: string; start_ms: number; end_ms: number; text: string
+    }>
+    // The read path estimates words for edits made by older versions. If a
+    // person splits one of those lines, persist those same estimates first so
+    // the selected boundary has real rows to move into the new utterance.
+    if (words.length === 0 && utterance.edited) {
+      const insertWord = db.prepare(
+        'INSERT INTO words (id, utterance_id, start_ms, end_ms, text, probability) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      for (const word of alignEditedWords([], utterance.text, utterance.start_ms, utterance.end_ms)) {
+        insertWord.run(randomUUID(), utteranceId, word.startMs, word.endMs, word.text, word.probability)
+      }
+      words = selectWords.all(utteranceId) as typeof words
+    }
     if (wordIndex <= 0 || wordIndex >= words.length) throw new Error('Nothing to split at that point')
 
     const firstWords = words.slice(0, wordIndex)

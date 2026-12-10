@@ -1,5 +1,11 @@
 # SonaScribe implementation progress
 
+## Follow-up fixes — 2026-12-10
+
+- **Transcript playback follow:** Reproduced by editing a timed word through IPC: the old handler deleted all 19 timed words. The edit now keeps exact spans for one-for-one word corrections, estimates spans around insertions/deletions, and supplies approximate timing for older edited lines with no stored words. The returned words still follow playback, and speaker detection sees the corrected text. Four focused alignment tests pass.
+- **Saved microphone on Windows:** Reproduced with a delayed first `getUserMedia` call: the Record screen displayed the saved named mic but first requested the system default, and an in-flight open dropped the saved-device retry. Monitoring now waits for saved settings and retries a choice made during an open. The live smoke check confirms the first request carries the saved device ID.
+- Verification on a disposable Windows profile with pinned Whisper and Parakeet models: `npm run test:safety` **37/37**, `npm run build`, and Electron smoke **102/102**, including a playback highlight assertion for the corrected word. Physical microphone behavior still needs a real-device check on the affected Windows setup.
+
 ## Revision 2 implementation report — 2026-12-09 (current)
 
 Baseline: `main` at `2d7b80e` with the pre-existing modified `package-lock.json` preserved. The tables below supersede the historical checkpoints later in this file. No package was published, no real user library was opened, and no model or recording binary was added to git.
