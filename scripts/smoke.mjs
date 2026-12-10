@@ -668,6 +668,13 @@ check('two sources fed into one node sum into an audible signal',
 // guaranteed on a given machine, so this whole section skips rather than
 // fails when a piece is missing. It never downloads a model itself: that is
 // hundreds of megabytes and a deliberate user action.
+//
+// Every engine with a model on disk is exercised, not just the first: the two
+// runners share nothing but their option/result shape, and Parakeet is the
+// default engine, so testing whichever happened to be listed first would
+// leave the other unverified. What this can't reach is Parakeet's chunked
+// path, which needs over ten minutes of audio (see audio-chunks.ts's
+// CHUNK_THRESHOLD_MS) — too slow to synthesize and transcribe here.
 const asrInfo = await evaluate(client, `window.api.invoke('app:info')`)
 const engines = asrInfo.availableEngines ?? []
 const installedModels = engines.length
@@ -677,32 +684,30 @@ const installedModels = engines.length
 // import TypeScript; the catalogue prefixes every Parakeet id, so the name
 // carries the engine.
 const engineOfModel = (id) => (id.startsWith('parakeet') ? 'parakeet' : 'whisper')
-const asr = installedModels
-  .map((m) => ({ modelId: m.id, engine: engineOfModel(m.id) }))
-  .find((candidate) => engines.includes(candidate.engine))
+const runnable = engines
+  .map((engine) => ({
+    engine,
+    modelId: installedModels.find((m) => engineOfModel(m.id) === engine)?.id
+  }))
+  .filter((candidate) => candidate.modelId)
 
-let speechRow = null
-if (!engines.length) {
-  skip('transcription', 'neither whisper-cli nor parakeet-cli resolves here')
-} else if (!asr) {
-  skip('transcription', `${engines.join(' + ')} available, but no model is downloaded`)
-} else {
-  const speech = await buildSpeechFixture(ffmpegPath())
-  if (!speech) skip('transcript content', 'no OS speech synthesizer to generate known words')
-
+/**
+ * Transcribes one fixture with one engine and checks the result. `speech` is
+ * null where no OS synthesizer produced known words, in which case the
+ * content assertion is skipped but the rest of the path still runs.
+ */
+async function checkTranscription({ engine, modelId }, fixture, speech) {
   const settings = await evaluate(client, `window.api.invoke('transcription:setSettings', ${
-    json({ engine: asr.engine, modelId: { [asr.engine]: asr.modelId }, language: 'en' })
+    json({ engine, modelId: { [engine]: modelId }, language: 'en' })
   })`)
-  check(`transcription:setSettings selects ${asr.engine}`,
-    settings.engine === asr.engine, json({ engine: settings.engine, language: settings.language }))
+  check(`transcription:setSettings selects ${engine}`,
+    settings.engine === engine && settings.modelId?.[engine] === modelId,
+    json({ engine: settings.engine, model: settings.modelId?.[engine] }))
 
-  // The tone fixture stands in where no synthesizer exists: it still proves
-  // resample -> spawn -> parse -> rows, just not recognition quality.
   const [row] = await evaluate(client,
-    `window.api.invoke('recordings:import', ${json({ paths: [speech ?? mp3] })})`)
+    `window.api.invoke('recordings:import', ${json({ paths: [fixture] })})`)
   const [ingested] = await waitForIngest(client, [row.id])
-  speechRow = ingested
-  check('speech fixture imported for transcription', ingested.status === 'ready',
+  check(`[${engine}] fixture imported`, ingested.status === 'ready',
     `status=${ingested.status} ${ingested.errorMessage ?? ''}`)
 
   await evaluate(client, `
@@ -715,35 +720,58 @@ if (!engines.length) {
     window.api.invoke('transcript:start', { recordingId: ${json(row.id)} })
       .then(() => window.api.invoke('transcript:listActive'))
   `)
-  check('transcript:listActive reports the job it just queued',
+  check(`[${engine}] transcript:listActive reports the job it just queued`,
     active.some((j) => j.recordingId === row.id), json(active))
 
   const transcribed = await waitForTranscript(client, row.id)
-  check(`${asr.engine} transcription reaches ready`, transcribed.transcriptStatus === 'ready',
+  check(`[${engine}] transcription reaches ready`, transcribed.transcriptStatus === 'ready',
     `status=${transcribed.transcriptStatus} err=${transcribed.transcriptError ?? ''}`)
-  check('the row records which model produced the transcript',
-    transcribed.modelId === asr.modelId, `${transcribed.modelId} vs ${asr.modelId}`)
+  check(`[${engine}] the row records which model produced the transcript`,
+    transcribed.modelId === modelId, `${transcribed.modelId} vs ${modelId}`)
 
   const utterances = await evaluate(client,
     `window.api.invoke('transcript:get', { recordingId: ${json(row.id)} })`)
-  check('transcript:get returns utterances', utterances.length > 0, `${utterances.length} utterances`)
+  check(`[${engine}] transcript:get returns utterances`, utterances.length > 0,
+    `${utterances.length} utterances`)
 
   const words = utterances.flatMap((u) => u.words ?? [])
-  check('utterances carry per-word timings', words.length > 0, `${words.length} words`)
-  check('word timings run forward and stay inside the recording',
+  check(`[${engine}] utterances carry per-word timings`, words.length > 0, `${words.length} words`)
+  check(`[${engine}] word timings run forward and stay inside the recording`,
     words.length > 0 &&
       words.every((w, i) => w.startMs <= w.endMs && (i === 0 || w.startMs >= words[i - 1].startMs)) &&
       words.every((w) => w.endMs <= (transcribed.durationMs ?? 0) + 1000),
     `0..${words.at(-1)?.endMs}ms of ${transcribed.durationMs}ms`)
 
   const progress = await evaluate(client, `window.__asrProgress`)
-  check('transcript:progress events were pushed to the renderer',
+  check(`[${engine}] transcript:progress events were pushed to the renderer`,
     progress.length > 0, `${progress.length} events`)
 
   if (speech) {
     const text = utterances.map((u) => u.text).join(' ').toLowerCase()
-    check('the transcript contains the words that were spoken',
-      text.includes('quick brown fox') && text.includes('lazy dog'), json(text.slice(0, 160)))
+    check(`[${engine}] the transcript contains the words that were spoken`,
+      text.includes('quick brown fox') && text.includes('lazy dog'),
+      json(text.slice(0, 120)))
+  }
+
+  return row.id
+}
+
+const asrRows = []
+if (!engines.length) {
+  skip('transcription', 'neither whisper-cli nor parakeet-cli resolves here')
+} else if (!runnable.length) {
+  skip('transcription', `${engines.join(' + ')} available, but no model is downloaded`)
+} else {
+  const speech = await buildSpeechFixture(ffmpegPath())
+  if (!speech) skip('transcript content', 'no OS speech synthesizer to generate known words')
+  for (const engine of engines) {
+    if (!runnable.some((r) => r.engine === engine))
+      skip(`transcription via ${engine}`, 'no model downloaded for this engine')
+  }
+  // The tone fixture stands in where no synthesizer exists: it still proves
+  // resample -> spawn -> parse -> rows, just not recognition quality.
+  for (const candidate of runnable) {
+    asrRows.push(await checkTranscription(candidate, speech ?? mp3, speech))
   }
 }
 
@@ -787,8 +815,8 @@ await evaluate(client, `location.hash = '#/library'`)
 
 await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(tone.id)} })`)
 await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(clip.id)} })`)
-if (speechRow)
-  await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(speechRow.id)} })`)
+for (const id of asrRows)
+  await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(id)} })`)
 const finalList = await evaluate(client, `window.api.invoke('recordings:list')`)
 check('cleanup left the library empty of test rows',
   !finalList.some((r) => done.some((d) => d.id === r.id)))
