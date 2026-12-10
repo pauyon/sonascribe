@@ -29,6 +29,7 @@ export default function Waveform({
   editable = false,
   tool = 'cut',
   onSelectRange,
+  selectedRange,
   onPan,
   onZoom
 }: {
@@ -51,6 +52,8 @@ export default function Waveform({
   tool?: 'cut' | 'navigate'
   /** Fires on drag-release with the selected range, same units as `durationMs`. Cut tool only. */
   onSelectRange?: (startMs: number, endMs: number) => void
+  /** Reviewed selection retained after the drag ends. Same units as durationMs. */
+  selectedRange?: { startMs: number; endMs: number } | null
   /** Fires per mouse-move while dragging in the navigate tool, with the incremental ms delta since the last event. */
   onPan?: (deltaMs: number) => void
   /** Fires on scroll in the navigate tool, with a zoom direction and the cursor's position (same units as `durationMs`). */
@@ -423,16 +426,16 @@ export default function Waveform({
       }}
     >
       <canvas ref={canvasRef} />
-      {selection && durationMs > 0 && (
+      {(selection ?? selectedRange) && durationMs > 0 && (
         <span
           className="waveform__selection"
           style={{
-            left: `${(selection.startMs / durationMs) * 100}%`,
-            width: `${((selection.endMs - selection.startMs) / durationMs) * 100}%`
+            left: `${((selection ?? selectedRange)!.startMs / durationMs) * 100}%`,
+            width: `${(((selection ?? selectedRange)!.endMs - (selection ?? selectedRange)!.startMs) / durationMs) * 100}%`
           }}
         />
       )}
-      {!selection && hoverMs != null && durationMs > 0 && (
+      {!selection && !selectedRange && hoverMs != null && durationMs > 0 && (
         <span
           className="waveform__hover"
           style={{ left: `${(hoverMs / durationMs) * 100}%` }}

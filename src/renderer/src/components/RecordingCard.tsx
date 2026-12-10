@@ -69,7 +69,6 @@ export default function RecordingCard({
 
   const menuGroups: OverflowMenuItem[][] = [
     [
-      { icon: 'open', label: 'Open', onClick: () => onOpen(recording.id) },
       {
         icon: 'edit',
         label: 'Rename',
@@ -110,6 +109,7 @@ export default function RecordingCard({
           {editing ? (
             <input
               className="input rec__title-input"
+              aria-label="Recording title"
               value={draft}
               autoFocus
               onChange={(e) => setDraft(e.target.value)}
@@ -125,7 +125,7 @@ export default function RecordingCard({
           ) : (
             // An auto-generated title only repeats the timestamp under it, so
             // only a title the user chose is worth the line.
-            <h2 className="rec__title">{recording.title}</h2>
+            <h2 className="rec__title"><button type="button" className="rec__title-link" onClick={() => onOpen(recording.id)}>{recording.title}</button></h2>
           )}
           {/* The generated titles already read "Recording <date> <time>", so a
               stamp under one of those would say the same thing twice. */}
@@ -149,6 +149,9 @@ export default function RecordingCard({
       )}
 
       <div className="rec__foot">
+        <button type="button" className="rec__full" onClick={() => onOpen(recording.id)}>
+          Open recording
+        </button>
         {playable && (
           <button
             type="button"

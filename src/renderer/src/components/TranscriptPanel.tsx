@@ -278,6 +278,7 @@ export default function TranscriptPanel({
                     title="Edit this line's text"
                   >
                     <Icon name="edit" />
+                    Edit
                   </button>
                   {u.words.length > 1 && (
                     <button
