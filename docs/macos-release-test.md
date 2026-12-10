@@ -34,6 +34,11 @@ GPL licensed; its redistribution and the other bundled notices still need
 maintainer review. The test script deliberately builds an **unsigned,
 unnotarized** DMG. Do not distribute it or mark signing complete.
 
+Homebrew's current [`whisper.cpp` formula](https://formulae.brew.sh/formula/whisper.cpp)
+provides both CLIs via `brew install whisper.cpp`. Check their versions in
+your test report; the Homebrew version may differ from the pinned Windows and
+Linux CLI revision.
+
 ## Run the automated checks
 
 Use a clean clone of the candidate branch on **each** Mac architecture being
@@ -66,6 +71,10 @@ isolated backup/restore run, fake-device Electron smoke, and a local DMG. It
 records the source commit, Mac version and architecture, Node/npm versions,
 available ASR CLIs, and DMG SHA-256. Its exit code is nonzero if an automated
 step fails; later steps may still run so multiple problems can be reported.
+The smoke suite now reports **SKIP** for each ASR engine without a downloaded
+model and for speaker detection without a transcript; a passing total with
+skips is not evidence those paths work on the Mac. Include those SKIP lines
+when returning results.
 The live smoke uses CDP port 9222 and stops only the Electron process it
 started. If that port is in use, close the other listener and rerun. Logs and
 generated media remain in `.smoke-cache/` and are not committed.

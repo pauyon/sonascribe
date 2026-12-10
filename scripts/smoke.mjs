@@ -105,6 +105,16 @@ function check(name, passed, detail = '') {
   console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
+// Not every machine can run every check: the ASR engines are optional
+// sidecars and their models are a user-triggered download. A missing optional
+// dependency is reported and excluded from the tally rather than failing the
+// run — but it is never silent, so nobody mistakes "skipped" for "verified".
+const skipped = []
+function skip(name, why) {
+  skipped.push({ name, why })
+  console.log(`SKIP  ${name} — ${why}`)
+}
+
 function near(actual, expected, toleranceMs) {
   return typeof actual === 'number' && Math.abs(actual - expected) <= toleranceMs
 }
@@ -114,6 +124,21 @@ function near(actual, expected, toleranceMs) {
 function ffmpegPath() {
   const os = { win32: 'win', darwin: 'mac', linux: 'linux' }[process.platform]
   return join(ROOT, 'resources', 'bin', os, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+}
+
+/**
+ * Any H.264-ish encoder will do: the fixture needs a real video stream only so
+ * the importer's -vn path has something to strip. Which encoder exists depends
+ * on the platform's ffmpeg build — the Windows/Linux LGPL builds carry
+ * libopenh264, while the macOS GPL build (ffmpeg-static) carries libx264
+ * instead, so neither name can be hardcoded.
+ */
+async function pickVideoEncoder(ff) {
+  const { stdout } = await exec(ff, ['-hide_banner', '-encoders'])
+  const found = ['libopenh264', 'libx264', 'h264_videotoolbox', 'mpeg4']
+    .find((name) => stdout.includes(` ${name} `))
+  if (!found) throw new Error('this ffmpeg build has no usable video encoder for the MP4 fixture')
+  return found
 }
 
 /**
@@ -134,7 +159,7 @@ async function buildFixtures() {
   await exec(ff, ['-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=15:duration=3',
     '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=3',
-    '-c:v', 'mpeg4', '-c:a', 'aac', '-ac', '2', '-shortest', '-y', mp4])
+    '-c:v', await pickVideoEncoder(ff), '-c:a', 'aac', '-ac', '2', '-shortest', '-y', mp4])
 
   const rf64 = join(FIXTURES, 'rf64.wav')
   await exec(ff, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
@@ -142,6 +167,63 @@ async function buildFixtures() {
     '-ac', '1', '-c:a', 'pcm_s16le', '-rf64', 'always', '-y', rf64])
 
   return { mp3, mp4, rf64 }
+}
+
+/** What the speech fixture says, and so what a transcript of it must contain. */
+const SPEECH_TEXT =
+  'The quick brown fox jumps over the lazy dog. Local first audio recording keeps every byte on this machine.'
+
+/**
+ * Renders SPEECH_TEXT to audio with the OS's own speech synthesizer, so the
+ * transcription checks have real words to recognize instead of a sine tone.
+ * Returns null where no synthesizer is reachable (typically Linux), which
+ * makes the content assertions skip while the rest of the ASR path still runs.
+ */
+async function buildSpeechFixture(ff) {
+  const wav = join(FIXTURES, 'speech.wav')
+  try {
+    if (process.platform === 'darwin') {
+      const aiff = join(FIXTURES, 'speech.aiff')
+      await exec('say', ['-o', aiff, SPEECH_TEXT])
+      await exec(ff, ['-hide_banner', '-loglevel', 'error', '-i', aiff,
+        '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-y', wav])
+      return wav
+    }
+    if (process.platform === 'win32') {
+      await exec('powershell', ['-NoProfile', '-Command',
+        'Add-Type -AssemblyName System.Speech;' +
+        '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;' +
+        `$s.SetOutputToWaveFile(${JSON.stringify(wav)});` +
+        `$s.Speak(${JSON.stringify(SPEECH_TEXT)});` +
+        '$s.Dispose()'])
+      return wav
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/** Polls one recording until its speaker-detection job leaves the in-flight states. */
+async function waitForSpeakers(client, id, timeoutMs = 600000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const row = await evaluate(client, `window.api.invoke('recordings:get', { id: ${json(id)} })`)
+    if (!['queued', 'detecting'].includes(row.speakerStatus)) return row
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  throw new Error(`speaker detection for ${id} never settled`)
+}
+
+/** Polls one recording until its transcript job leaves the in-flight states. */
+async function waitForTranscript(client, id, timeoutMs = 600000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const row = await evaluate(client, `window.api.invoke('recordings:get', { id: ${json(id)} })`)
+    if (!['queued', 'transcribing'].includes(row.transcriptStatus)) return row
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  throw new Error(`transcript for ${id} never settled`)
 }
 
 /** Polls until every listed recording has left the in-flight states. */
@@ -697,6 +779,189 @@ if (recordReady) {
   }
 }
 
+// ---- transcription (optional: engines and models are not always present) ----
+
+// whisper-cli/parakeet-cli ship per platform and resolve from PATH on macOS
+// (`brew install whisper-cpp` supplies both), while the models are a
+// user-triggered runtime download into <userData>/models. None of that is
+// guaranteed on a given machine, so this whole section skips rather than
+// fails when a piece is missing. It never downloads a model itself: that is
+// hundreds of megabytes and a deliberate user action.
+//
+// Every engine with a model on disk is exercised, not just the first: the two
+// runners share nothing but their option/result shape, and Parakeet is the
+// default engine, so testing whichever happened to be listed first would
+// leave the other unverified. What this can't reach is Parakeet's chunked
+// path, which needs over ten minutes of audio (see audio-chunks.ts's
+// CHUNK_THRESHOLD_MS) — too slow to synthesize and transcribe here.
+const asrInfo = await evaluate(client, `window.api.invoke('app:info')`)
+const engines = asrInfo.availableEngines ?? []
+const installedModels = engines.length
+  ? (await evaluate(client, `window.api.invoke('models:list')`)).filter((m) => m.installed)
+  : []
+// src/shared/models.ts holds the id -> engine mapping, but this script can't
+// import TypeScript; the catalogue prefixes every Parakeet id, so the name
+// carries the engine.
+const engineOfModel = (id) => (id.startsWith('parakeet') ? 'parakeet' : 'whisper')
+const runnable = engines
+  .map((engine) => ({
+    engine,
+    modelId: installedModels.find((m) => engineOfModel(m.id) === engine)?.id
+  }))
+  .filter((candidate) => candidate.modelId)
+
+/**
+ * Transcribes one fixture with one engine and checks the result. `speech` is
+ * null where no OS synthesizer produced known words, in which case the
+ * content assertion is skipped but the rest of the path still runs.
+ */
+async function checkTranscription({ engine, modelId }, fixture, speech) {
+  const settings = await evaluate(client, `window.api.invoke('transcription:setSettings', ${
+    json({ engine, modelId: { [engine]: modelId }, language: 'en' })
+  })`)
+  check(`transcription:setSettings selects ${engine}`,
+    settings.engine === engine && settings.modelId?.[engine] === modelId,
+    json({ engine: settings.engine, model: settings.modelId?.[engine] }))
+
+  const [row] = await evaluate(client,
+    `window.api.invoke('recordings:import', ${json({ paths: [fixture] })})`)
+  const [ingested] = await waitForIngest(client, [row.id])
+  check(`[${engine}] fixture imported`, ingested.status === 'ready',
+    `status=${ingested.status} ${ingested.errorMessage ?? ''}`)
+
+  await evaluate(client, `
+    window.__asrProgress = [];
+    window.api.on('transcript:progress', (e) => { window.__asrProgress.push(e.fraction) });
+    true
+  `)
+
+  const active = await evaluate(client, `
+    window.api.invoke('transcript:start', { recordingId: ${json(row.id)} })
+      .then(() => window.api.invoke('transcript:listActive'))
+  `)
+  check(`[${engine}] transcript:listActive reports the job it just queued`,
+    active.some((j) => j.recordingId === row.id), json(active))
+
+  const transcribed = await waitForTranscript(client, row.id)
+  check(`[${engine}] transcription reaches ready`, transcribed.transcriptStatus === 'ready',
+    `status=${transcribed.transcriptStatus} err=${transcribed.transcriptError ?? ''}`)
+  check(`[${engine}] the row records which model produced the transcript`,
+    transcribed.modelId === modelId, `${transcribed.modelId} vs ${modelId}`)
+
+  const utterances = await evaluate(client,
+    `window.api.invoke('transcript:get', { recordingId: ${json(row.id)} })`)
+  check(`[${engine}] transcript:get returns utterances`, utterances.length > 0,
+    `${utterances.length} utterances`)
+
+  const words = utterances.flatMap((u) => u.words ?? [])
+  check(`[${engine}] utterances carry per-word timings`, words.length > 0, `${words.length} words`)
+  check(`[${engine}] word timings run forward and stay inside the recording`,
+    words.length > 0 &&
+      words.every((w, i) => w.startMs <= w.endMs && (i === 0 || w.startMs >= words[i - 1].startMs)) &&
+      words.every((w) => w.endMs <= (transcribed.durationMs ?? 0) + 1000),
+    `0..${words.at(-1)?.endMs}ms of ${transcribed.durationMs}ms`)
+
+  const progress = await evaluate(client, `window.__asrProgress`)
+  check(`[${engine}] transcript:progress events were pushed to the renderer`,
+    progress.length > 0, `${progress.length} events`)
+
+  if (speech) {
+    const text = utterances.map((u) => u.text).join(' ').toLowerCase()
+    check(`[${engine}] the transcript contains the words that were spoken`,
+      text.includes('quick brown fox') && text.includes('lazy dog'),
+      json(text.slice(0, 120)))
+  }
+
+  return row.id
+}
+
+const asrRows = []
+if (!engines.length) {
+  skip('transcription', 'neither whisper-cli nor parakeet-cli resolves here')
+} else if (!runnable.length) {
+  skip('transcription', `${engines.join(' + ')} available, but no model is downloaded`)
+} else {
+  const speech = await buildSpeechFixture(ffmpegPath())
+  if (!speech) skip('transcript content', 'no OS speech synthesizer to generate known words')
+  for (const engine of engines) {
+    if (!runnable.some((r) => r.engine === engine))
+      skip(`transcription via ${engine}`, 'no model downloaded for this engine')
+  }
+  // The tone fixture stands in where no synthesizer exists: it still proves
+  // resample -> spawn -> parse -> rows, just not recognition quality.
+  for (const candidate of runnable) {
+    asrRows.push(await checkTranscription(candidate, speech ?? mp3, speech))
+  }
+}
+
+// ---- speaker detection (needs a transcript, and its own sidecar) ----
+
+// Runs against the transcript the section above just produced, so it is
+// skipped for the same reasons plus one of its own: the sherpa-onnx diarizer
+// and its two bundled ONNX models come from `npm run sidecars`, and
+// `speakers:detect` is what reports them missing. An invalid speaker count is
+// rejected before any of that is consulted, so that check needs no sidecar.
+const badCount = await evaluate(client, `
+  window.api.invoke('speakers:detect', { recordingId: ${json(tone.id)}, numSpeakers: 0 })
+    .then(() => 'ACCEPTED').catch((e) => 'REJECTED: ' + e.message)
+`)
+check('speakers:detect rejects a speaker count outside 1..24',
+  String(badCount).startsWith('REJECTED') && /whole number/.test(String(badCount)),
+  json(String(badCount).slice(0, 110)))
+
+const inheritedPreset = await evaluate(client, `
+  window.api.invoke('speakers:detect', { recordingId: ${json(tone.id)}, splitting: 'toString' })
+    .then(() => 'ACCEPTED').catch((e) => 'REJECTED: ' + e.message)
+`)
+check('speakers:detect rejects an inherited object property as a preset',
+  String(inheritedPreset).startsWith('REJECTED') && /Unknown splitting preset/.test(String(inheritedPreset)),
+  json(String(inheritedPreset).slice(0, 110)))
+
+if (!asrRows.length) {
+  skip('speaker detection', 'no transcript to detect speakers in')
+} else {
+  const target = asrRows[0]
+  const queued = await evaluate(client, `
+    window.api.invoke('speakers:detect', { recordingId: ${json(target)}, numSpeakers: 2 })
+      .then(() => 'QUEUED').catch((e) => 'REJECTED: ' + e.message)
+  `)
+  if (String(queued).startsWith('REJECTED')) {
+    // "helper is missing" / "models are missing" is a machine without the
+    // sidecar, not a failure; anything else is a real rejection.
+    const missing = /missing/.test(String(queued))
+    if (missing) skip('speaker detection', String(queued).replace('REJECTED: ', ''))
+    else check('speakers:detect queues a job', false, json(String(queued).slice(0, 110)))
+  } else {
+    const detected = await waitForSpeakers(client, target)
+    check('speaker detection reaches ready', detected.speakerStatus === 'ready',
+      `status=${detected.speakerStatus} err=${detected.speakerError ?? ''}`)
+
+    const speakerRows = await evaluate(client,
+      `window.api.invoke('speakers:list', { recordingId: ${json(target)} })`)
+    check('speakers:list returns the detected speakers', speakerRows.length > 0,
+      json(speakerRows.map((s) => s.displayName)))
+
+    const attributed = await evaluate(client,
+      `window.api.invoke('transcript:get', { recordingId: ${json(target)} })`)
+    check('detection attributes transcript lines to a speaker',
+      attributed.some((u) => u.speaker?.id),
+      `${attributed.filter((u) => u.speaker?.id).length}/${attributed.length} lines attributed`)
+
+    // The rename survives re-detection claim in CLAUDE.md's core flow.
+    const first = speakerRows[0]
+    await evaluate(client,
+      `window.api.invoke('speakers:rename', ${json({ id: first.id, displayName: 'Smoke Speaker' })})`)
+    await evaluate(client,
+      `window.api.invoke('speakers:detect', { recordingId: ${json(target)}, numSpeakers: 2 })`)
+    await waitForSpeakers(client, target)
+    const afterRerun = await evaluate(client,
+      `window.api.invoke('speakers:list', { recordingId: ${json(target)} })`)
+    check('a renamed speaker survives re-running detection',
+      afterRerun.some((s) => s.displayName === 'Smoke Speaker'),
+      json(afterRerun.map((s) => s.displayName)))
+  }
+}
+
 // ---- Editor UI: driving the real controls ----
 
 await evaluate(client, `location.hash = '#/recordings/${tone.id}'`)
@@ -785,6 +1050,8 @@ await evaluate(client, `location.hash = '#/library'`)
 
 await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(tone.id)} })`)
 await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(clip.id)} })`)
+for (const id of asrRows)
+  await evaluate(client, `window.api.invoke('recordings:delete', { id: ${json(id)} })`)
 const finalList = await evaluate(client, `window.api.invoke('recordings:list')`)
 check('cleanup left the library empty of test rows',
   !finalList.some((r) => done.some((d) => d.id === r.id)))
@@ -793,6 +1060,7 @@ await rm(FIXTURES, { recursive: true, force: true })
 client.close()
 
 const failed = checks.filter((c) => !c.passed)
-console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`)
+console.log(`\n${checks.length - failed.length}/${checks.length} checks passed` +
+  (skipped.length ? `, ${skipped.length} skipped` : ''))
 if (failed.length) console.log('failed:\n  ' + failed.map((f) => f.name).join('\n  '))
 process.exit(failed.length === 0 ? 0 : 1)

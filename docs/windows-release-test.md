@@ -46,7 +46,10 @@ Results are written to `.smoke-cache/windows-release-qa.XXXXXXXX/`:
 `RESULTS.md`, `environment.txt`, `electron.log`, `electron-error.log`, and
 individual command logs. The report includes the installer SHA-256 if a new
 installer was built. A nonzero script exit means at least one automated step
-failed. Later steps may still run to expose more than one problem.
+failed. Later steps may still run to expose more than one problem. The smoke
+suite reports **SKIP** for an ASR engine without a downloaded model and for
+speaker detection without a transcript. Include these lines when reviewing
+coverage; a passing total with skips does not verify those paths.
 
 | Evidence | What the next agent uses it for |
 | --- | --- |

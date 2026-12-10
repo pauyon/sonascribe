@@ -409,19 +409,22 @@ async function exists(path) {
 }
 
 /**
- * whisper.cpp has no prebuilt macOS CLI, so it cannot be fetched the way the
- * others are. Both routes below put whisper-cli/parakeet-cli somewhere the
- * app will find them — the sidecar resolver falls back to PATH.
+ * The whisper.cpp project publishes no macOS CLI of its own, so this script
+ * cannot fetch the two ASR sidecars the way it fetches the rest. Homebrew's
+ * whisper.cpp bottle carries both of them under the exact names the resolver
+ * looks for, which is the short route; a source build is only worth it for a
+ * specific upstream revision. Either way they land on PATH or in
+ * resources/bin/mac/, both of which services/sidecars.ts searches.
  */
 function noteMacWhisper() {
   console.log('')
-  console.log('  whisper-cli / parakeet-cli: no prebuilt macOS binary is published upstream.')
-  console.log('  Install whisper-cli one of these ways:')
+  console.log('  whisper-cli / parakeet-cli: whisper.cpp publishes no macOS binary.')
+  console.log('  Homebrew carries both in one bottle, no build toolchain needed:')
   console.log('')
-  console.log('    brew install whisper-cpp')
+  console.log('    brew install whisper.cpp')
   console.log('')
-  console.log('  or build both from source (gives Metal acceleration, and is the only')
-  console.log('  known route to parakeet-cli on macOS):')
+  console.log('  or build them from source, to match the revision this script pins for')
+  console.log(`  Windows and Linux (${WHISPER_TAG}) rather than whatever Homebrew ships:`)
   console.log('')
   console.log(`    git clone --depth 1 --branch ${WHISPER_TAG} https://github.com/ggml-org/whisper.cpp`)
   console.log('    cmake -B build -S whisper.cpp -DCMAKE_BUILD_TYPE=Release')
