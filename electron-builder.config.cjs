@@ -8,6 +8,14 @@
 
 // notarytool reads these itself; their presence is what tells us a release
 // build is intended rather than a local one.
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
+
+const sidecarPlatform = { win32: 'win', darwin: 'mac', linux: 'linux' }[process.platform]
+if (!sidecarPlatform || !existsSync(join(__dirname, 'resources', 'bin', sidecarPlatform))) {
+  throw new Error('Sidecars are missing for this platform. Run npm run sidecars before packaging.')
+}
+
 const hasAppleCredentials = Boolean(
   process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID
 )
@@ -43,15 +51,19 @@ module.exports = {
   // but ship the same way for the same reason: services/sidecars.ts resolves
   // both from process.resourcesPath in a packaged build.
   extraResources: [
-    { from: 'resources/bin/${os}', to: 'bin', filter: ['**/*'] },
-    { from: 'resources/models', to: 'models', filter: ['**/*'] }
+    { from: `resources/bin/${sidecarPlatform}`, to: 'bin', filter: ['**/*'] },
+    { from: 'resources/models', to: 'models', filter: ['**/*'] },
+    { from: 'resources/notices', to: 'notices', filter: ['**/*'] }
   ],
 
   /* -------------------------------------------------------------- Windows --- */
 
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
-    artifactName: '${productName}-${version}-setup.${ext}'
+    artifactName: '${productName}-${version}-setup.${ext}',
+    // Preserve icon/version resource editing in unsigned local builds without
+    // invoking the code-signing helper (which needs symlink privileges here).
+    signExecutable: Boolean(process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.CSC_NAME)
     // Unsigned builds trigger a SmartScreen warning on first run. Set
     // CSC_LINK / CSC_KEY_PASSWORD to an Authenticode certificate to avoid it.
   },
@@ -70,7 +82,10 @@ module.exports = {
   /* ---------------------------------------------------------------- macOS --- */
 
   mac: {
-    target: [{ target: 'dmg', arch: ['arm64', 'x64'] }],
+    // fetch-sidecars installs binaries for the build host's architecture.
+    // Build each Mac architecture on its matching runner; a single dual-arch
+    // job would otherwise copy one architecture's ffmpeg/sherpa into both DMGs.
+    target: [{ target: 'dmg', arch: [process.arch] }],
     category: 'public.app-category.productivity',
     // Hardened runtime plus notarization is mandatory, not optional: an
     // unnotarized app that requests microphone or audio-capture permission is

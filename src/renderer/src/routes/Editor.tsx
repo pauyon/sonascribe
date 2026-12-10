@@ -517,7 +517,7 @@ export default function Editor(): React.JSX.Element {
           />
         )}
 
-        {recording.error && <div className="banner banner--error">{recording.error}</div>}
+        {recording.error && <div className={`banner banner--${recording.status === 'ready' ? 'warning' : 'error'}`}>{recording.error}</div>}
         {actionError && <div className="banner banner--error">{actionError}</div>}
         {actionAsyncError && <div className="banner banner--error">{actionAsyncError}</div>}
         {transcript.startError && <div className="banner banner--error">{transcript.startError}</div>}

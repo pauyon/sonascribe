@@ -17,23 +17,57 @@
 const BLOCK_SIZE = 4096
 
 class RecorderProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super()
     this.buffer = new Int16Array(BLOCK_SIZE)
     this.offset = 0
     this.peak = 0
+    this.mode = options.processorOptions?.mode ?? 'capture'
+    this.credits = this.mode === 'capture' ? 8 : 2
+    this.stopping = false
+    this.stopAcknowledged = false
+    this.overflowed = false
+    this.port.onmessage = (event) => {
+      if (event.data?.type === 'credit') {
+        this.credits++
+        if (this.stopping) this.finishStop()
+      }
+      if (event.data?.type === 'stop' && !this.stopping) {
+        this.stopping = true
+        this.finishStop()
+      }
+    }
+  }
+
+  finishStop() {
+    if (this.stopAcknowledged) return
+    if (this.offset > 0 && this.credits === 0) return
+    this.flush()
+    this.stopAcknowledged = true
+    this.port.postMessage({ type: 'stopped' })
   }
 
   flush() {
     if (this.offset === 0) return
+    if (this.credits === 0) {
+      if (this.mode === 'capture' && !this.overflowed) {
+        this.overflowed = true
+        this.port.postMessage({ type: 'overflow' })
+      }
+      this.offset = 0
+      this.peak = 0
+      return
+    }
+    this.credits--
     // Copy: the underlying buffer is reused, and a transfer would detach it.
     const chunk = this.buffer.slice(0, this.offset)
-    this.port.postMessage({ samples: chunk, peak: this.peak }, [chunk.buffer])
+    this.port.postMessage({ type: 'block', samples: chunk, peak: this.peak }, [chunk.buffer])
     this.offset = 0
     this.peak = 0
   }
 
   process(inputs) {
+    if (this.stopping || this.overflowed) return true
     const channel = inputs[0]?.[0]
     // No input connected yet, or the source ended. Returning true keeps the
     // node alive so recording survives a momentary gap.

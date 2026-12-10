@@ -3,7 +3,17 @@
 Local-first audio recorder for Windows and macOS. Record microphone and
 system audio — mixed together into one file — or import an existing file, and
 play it back. Optionally transcribe a recording with a locally-run Whisper or
-Parakeet model. Everything runs on device — nothing leaves the machine.
+Parakeet model. Recording, import, playback, and transcription run on device.
+The optional Knowledge Base uses a user-installed Ollama server; its default
+address is local, and a custom network address sends questions and excerpts
+to that server.
+
+To get started, install the app, record from the Record screen or import an
+audio file, then choose and download a transcription model in Settings. Open a
+recording to play it, edit its timestamped transcript, and detect speakers.
+For search and Ask, install and run Ollama separately, choose embedding and
+chat models in Settings, then index the library. Model downloads need internet;
+the configured models work offline afterward when Ollama is local.
 
 ## Commands
 
@@ -12,11 +22,18 @@ npm run sidecars   # download ffmpeg + whisper-cli/parakeet-cli into resources/b
 npm run dev        # dev server with HMR
 npm run build      # typecheck + production build
 npm run typecheck  # both tsconfig projects
+npm run test:safety # focused recording/storage/integrity/retrieval tests
 npm run start      # run the production build
 npm run smoke      # end-to-end test against a running app (see below)
 npm run dist:win   # NSIS installer
 npm run dist:mac   # DMG
 ```
+
+Repeatable release and development checks are in
+[`docs/windows-release-test.md`](docs/windows-release-test.md) and
+[`docs/macos-release-test.md`](docs/macos-release-test.md). Each runner uses
+a disposable app profile and writes a result bundle for another tester or
+agent to review.
 
 ### Smoke test
 
@@ -36,9 +53,13 @@ npm run smoke
 npm run icon        # regenerate build/icon.png
 npm run sidecars    # fetch ffmpeg for the CURRENT platform
 npm run dist:win    # NSIS installer  -> dist/SonaScribe-<version>-setup.exe
-npm run dist:mac    # DMG (arm64+x64) -> dist/SonaScribe-<version>-<arch>.dmg
+npm run dist:mac    # DMG (host architecture) -> dist/SonaScribe-<version>-<arch>.dmg
 npm run dist:linux  # AppImage
 ```
+
+For a local unsigned Windows package, use
+`npm run dist:win -- --publish never` after `npm run sidecars`. The build keeps
+icon and version editing and skips signing when no certificate is configured.
 
 Each platform must be built **on** that platform, and `npm run sidecars` must
 be run there first — ffmpeg is native and is not cross-fetched by default
@@ -46,7 +67,7 @@ be run there first — ffmpeg is native and is not cross-fetched by default
 
 ### CI release
 
-`.github/workflows/release.yml` builds Windows and macOS on a pushed `v*.*.*`
+`.github/workflows/release.yml` builds Windows, macOS arm64/x64, and Linux x64 on a pushed `v*.*.*`
 tag (or manually, via workflow_dispatch against an existing tag) and attaches
 the installers to a **draft** GitHub Release — nothing goes public until it's
 reviewed and published by hand. No Authenticode or Apple notarization
@@ -56,8 +77,7 @@ tradeoff described in the macOS section below. Add `CSC_LINK` /
 `CSC_KEY_PASSWORD` (Windows) or `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` /
 `APPLE_TEAM_ID` (macOS) as repo secrets and wire them into the workflow's env
 when signing is ready — `electron-builder.config.cjs` already switches on
-their presence. Linux isn't in the workflow yet; `npm run dist:linux` would
-slot in the same way if wanted.
+their presence.
 
 ### macOS — read before releasing
 
@@ -219,9 +239,11 @@ from-bytes-written would otherwise mask it.
 
 **Where recordings' media lives is user-configurable, but the database never
 moves.** `db/settings.ts` stores just a pointer (a folder path, or null for
-the default `<userData>/media`); `services/storage.ts` is the only module
+the default `<userData>/media`); a newly chosen folder gets a dedicated
+`SonaScribe Recordings` subfolder with a library ownership marker. A clean
+existing 1.0.6 folder can be adopted in place. `services/storage.ts` is the only module
 that reads it and the only one allowed to change it, since changing it means
-physically moving every recording's file and rewriting its `source_path` —
+physically moving every recording's file, verifying the copy, and rewriting its `source_path` —
 not just flipping a setting. Landing back on the default folder clears the
 pointer to null rather than storing that path explicitly, so a future change
 to what "default" means (e.g. a moved `userData` directory) keeps tracking
@@ -231,11 +253,20 @@ one, and refuses outright while a recording is in progress — the recorder
 holds an open file handle under the current root, and moving the directory
 out from under it would corrupt or lose that recording.
 
-**A recording that captured no sound is discarded automatically.**
+**A recording that captured no sound is retained with a warning.**
 `services/recorder.ts::stopRecording` reads back the peak level of the
 written file before finalizing; system-audio loopback with nothing playing
 produces a full-length file of digital zeroes, which byte count alone would
-not catch.
+not catch. If the read-back check fails, the file is also retained for review.
+Startup leaves media without a database row in place for manual recovery.
+
+**Long live recordings stay one playable WAV.** The writer reserves an RF64
+header slot when it starts and converts a RIFF WAV to RF64 if the PCM passes
+the 4 GiB RIFF limit. The same recording ID and timeline continue; playback,
+waveform peaks, export and transcription keep using the one file. Startup
+repairs an interrupted RIFF or RF64 header from the bytes on disk. A single
+sync when recording stops makes the final header durable without syncing
+every audio block during capture.
 
 **Transcription, speakers, and the knowledge base all came back, reusing the
 original schema.** This app used to transcribe, diarize speakers, answer
@@ -256,7 +287,7 @@ whisper.cpp for Whisper models, `parakeet-cli` (same whisper.cpp project) for
 NVIDIA's Parakeet TDT.** No Python anywhere, matching how ffmpeg is the only
 other sidecar. Models are GGML files, 78 MB to 1.6 GB, downloaded on demand
 (never bundled) to `<userData>/models/` with resumable HTTP downloads and a
-magic-byte check against a truncated/corrupt file — `shared/models.ts` is a
+size, SHA-256, and magic-byte checks — `shared/models.ts` is a
 short, curated catalogue rather than the full upstream model zoo, so picking
 one doesn't require already knowing what a quantized GGML file is.
 whisper.cpp handles arbitrarily long audio internally and reports real
@@ -281,7 +312,8 @@ feature ran its own bundled `llama-server` — except here there's no process
 to spawn or manage, since Ollama runs on its own. "Not running" is a normal,
 common state throughout, not an error condition: Settings shows "not
 detected," and indexing/answering both no-op or degrade cleanly rather than
-throwing. Retrieval itself carries over unchanged from that earlier feature —
+throwing. A non-loopback Ollama URL sends questions and transcript excerpts to
+that host; Settings makes this boundary visible. Retrieval itself uses —
 transcripts are chunked (`services/chunking.ts`, ~800 characters, split at
 sentence boundaries using real word timings) and embedded once at index time
 (triggered after every write that changes a recording's utterances — a fresh
@@ -289,6 +321,10 @@ transcription, a speaker-merge rewrite, or a hand edit — via
 `services/search.ts`'s `triggerReindex`); a question is embedded the same
 way and ranked against every stored chunk by cosine similarity in plain JS,
 no vector database, since personal-scale transcript data doesn't need one.
+Index writes check the transcript revision and model before committing; search
+only compares vectors from the selected model and chunk version. Ask requests
+have a cancel action and a bounded timeout. Retrieved transcript excerpts are
+untrusted data in the user message, never instructions in the system message.
 The one real difference from before: retrieval can now span every indexed
 recording, not just the one currently open, which is what backs the
 library-wide Ask screen (`routes/Ask.tsx`) alongside the per-recording panel
@@ -305,3 +341,37 @@ Record screen's "View logs" link (`LogViewer.tsx`) reads the file over IPC
 (`logs:read`) into a read-only textarea with a copy-to-clipboard button, so a
 user hitting a problem can hand over diagnostics without being asked to go
 find a file path themselves.
+Settings also offers "Copy safe diagnostics": a structured report of versions,
+sidecar availability, resource statistics and aggregate failure counts. It
+contains no recording paths, titles, audio, transcript text or raw logs.
+
+## Backup and restore
+
+For a portable in-app backup, open Library → Export Library Bundle and choose
+an empty destination folder. The export writes one folder per recording with
+its WAV, transcript, markers, cuts and speaker labels; its v2 manifest includes
+the audio size and SHA-256. Library → Import Bundle accepts a single recording
+folder or the exported library folder. It verifies audio before import,
+preserves matching existing IDs without overwriting them, and commits each
+recording with its transcript as one transaction. An interrupted import can
+resume when the copied audio matches. Older v1 bundles remain importable.
+Bundles do not include app settings, downloaded ASR models, or search vectors.
+
+Close SonaScribe completely before copying a library. Copy the full app user
+data directory, including its SQLite database and `media` folder, and copy
+the configured `SonaScribe Recordings` media root too if it lives elsewhere.
+Record the original path and keep both copies together. This cold backup avoids
+copying an active SQLite WAL or a WAV while it is being written. Restore only
+while the app is closed, to a new profile or a safely staged location; keep
+the previous library until the restored recordings play and their transcripts
+appear. On startup, `repairMediaPaths` prefers matching recording IDs beneath
+the selected media root, even if the original absolute path still exists.
+Migrations
+run forward only; do not open a newer library with an older app version.
+
+The app has no automatic scheduled backup or one-click cold-profile restore UI.
+See
+[`docs/sidecars.md`](docs/sidecars.md) for binary provenance and license review
+status. Recording and transcription work offline after a model has been
+downloaded. The Knowledge Base additionally requires a running Ollama server;
+the default is loopback.

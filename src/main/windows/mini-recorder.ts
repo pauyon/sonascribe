@@ -1,4 +1,5 @@
 import { BrowserWindow, shell } from 'electron'
+import { isAllowedExternalUrl } from '../external-url'
 import { is } from '@electron-toolkit/utils'
 import { join } from 'node:path'
 import { focusMainWindow } from './main-window'
@@ -60,7 +61,7 @@ export function openMiniRecorderWindow(): void {
     focusMainWindow()
   })
   miniWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    if (isAllowedExternalUrl(url)) void shell.openExternal(url).catch((err: unknown) => console.warn('[url] open failed:', err))
     return { action: 'deny' }
   })
 

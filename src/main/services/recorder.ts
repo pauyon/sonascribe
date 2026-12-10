@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { DEFAULT_MARKER_COLOR, type Marker, type Recording } from '@shared/types'
@@ -15,7 +14,11 @@ import { emit } from '../ipc/events'
 import { focusMainWindow } from '../windows/main-window'
 import { WavWriter } from './wav-writer'
 import { measurePeak, SILENCE_PEAK_THRESHOLD } from './peaks'
+import { assessAudioPeak } from './audio-validation'
+import { deleteRecordingMedia } from './media-cleanup'
+import { repairWavHeader } from '../db/repair-paths'
 import { triggerAutoTranscribe } from './jobs'
+import { setCaptureActive } from './job-resources'
 
 /**
  * Holds the open WAV writer for an in-progress recording.
@@ -58,6 +61,10 @@ interface Session {
   stalled: boolean
   /** Marked live, in the moment — see `addMarker` — and persisted once the recording stops. */
   markers: Marker[]
+  writeTail: Promise<void>
+  queuedBytes: number
+  writeError: Error | null
+  resolveFlush: (() => void) | null
 }
 
 let session: Session | null = null
@@ -71,11 +78,15 @@ let session: Session | null = null
  * every marker and transcript timestamp after it.
  */
 const GAP_JITTER_MS = 500
+const MAX_RECOVERABLE_GAP_MS = 30_000
 
-function padGapIfNeeded(current: Session): void {
-  const wallClockMs = Date.now() - current.firstChunkAt! - current.pausedMs
+async function padGapIfNeeded(current: Session, receivedAt: number): Promise<void> {
+  const wallClockMs = receivedAt - current.firstChunkAt! - current.pausedMs
   const gapMs = wallClockMs - current.writer.durationMs
   if (gapMs <= GAP_JITTER_MS) return
+  if (gapMs > MAX_RECOVERABLE_GAP_MS) {
+    throw new RecordingError('Capture gap exceeded 30 seconds; partial audio was saved')
+  }
 
   const bytesPerSample = 2 // 16-bit PCM, this app's only format
   const bytesPerMs = (current.writer.sampleRate * current.writer.channels * bytesPerSample) / 1000
@@ -85,7 +96,13 @@ function padGapIfNeeded(current: Session): void {
   if (padBytes <= 0) return
 
   console.warn(`[recorder] capture gap detected (~${gapMs}ms) — padding with silence`)
-  current.writer.write(Buffer.alloc(padBytes))
+  // Fill in small blocks so a long device outage cannot allocate a giant Buffer.
+  let remaining = padBytes
+  while (remaining > 0) {
+    const bytes = Math.min(remaining, 64 * 1024)
+    await current.writer.write(Buffer.alloc(bytes))
+    remaining -= bytes
+  }
 }
 
 /**
@@ -95,6 +112,7 @@ function padGapIfNeeded(current: Session): void {
  * otherwise completely content- and time-blind.
  */
 const STALL_WATCHDOG_MS = 1500
+const MAX_CAPTURE_QUEUE_BYTES = 128 * 1024
 let watchdogTimer: ReturnType<typeof setInterval> | null = null
 
 function startWatchdog(): void {
@@ -134,6 +152,12 @@ export function isRecording(): boolean {
   return session !== null
 }
 
+export function getRecordingElapsedMs(): number {
+  if (!session) return 0
+  const activePause = session.pauseStartedAt === null ? 0 : Date.now() - session.pauseStartedAt
+  return Math.max(0, Date.now() - session.startedAt - session.pausedMs - activePause)
+}
+
 export interface StartRecordingInput {
   title?: string
   /** Whether the renderer managed to open a system-audio stream to mix in. */
@@ -144,6 +168,9 @@ export interface StartRecordingInput {
 
 export function startRecording(input: StartRecordingInput): Recording {
   if (session) throw new RecordingError('A recording is already in progress')
+  if (!Number.isInteger(input.sampleRate) || input.sampleRate < 8000 || input.sampleRate > 384000) {
+    throw new RecordingError(`Implausible capture rate: ${input.sampleRate}`)
+  }
 
   const now = new Date()
   const recording = createRecording({
@@ -154,12 +181,15 @@ export function startRecording(input: StartRecordingInput): Recording {
     sourcePath: null
   })
 
-  if (!Number.isFinite(input.sampleRate) || input.sampleRate < 8000) {
-    throw new RecordingError(`Implausible capture rate: ${input.sampleRate}`)
-  }
-
   const dir = recordingMediaDir(recording.id)
-  const writer = new WavWriter(join(dir, 'recording.wav'), input.sampleRate)
+  const writer = new WavWriter(join(dir, 'recording.wav'), input.sampleRate, 1, (error) => {
+    if (session?.recordingId !== recording.id) return
+    session.writeError = error
+    emit('recording:captureWarning', {
+      kind: 'graph', state: 'lost', message: 'Recording write failed. Saving recoverable audio.'
+    })
+    void stopRecording().catch((err: unknown) => console.error('[recorder] emergency stop failed:', err))
+  })
 
   const startedAt = Date.now()
   session = {
@@ -172,8 +202,13 @@ export function startRecording(input: StartRecordingInput): Recording {
     firstChunkAt: null,
     lastChunkAt: startedAt,
     stalled: false,
-    markers: []
+    markers: [],
+    writeTail: Promise.resolve(),
+    queuedBytes: 0,
+    writeError: null,
+    resolveFlush: null
   }
+  setCaptureActive(true)
   startWatchdog()
   setRecordingStatus(recording.id, 'normalizing')
   emit('recording:started', { recordingId: recording.id })
@@ -190,16 +225,42 @@ export function startRecording(input: StartRecordingInput): Recording {
  * first, so what follows stays at its correct position instead of sliding
  * earlier by however long the gap was.
  */
-export function writeChunk(samples: Buffer): void {
+export function writeChunk(samples: Buffer): Promise<void> {
   if (!session) throw new RecordingError('No recording in progress')
-  if (session.paused) return
-  session.lastChunkAt = Date.now()
-  if (session.firstChunkAt === null) {
-    session.firstChunkAt = session.lastChunkAt
-  } else {
-    padGapIfNeeded(session)
+  const current = session
+  if (current.paused) return Promise.resolve()
+  const receivedAt = Date.now()
+  current.lastChunkAt = receivedAt
+  const firstChunk = current.firstChunkAt === null
+  if (firstChunk) current.firstChunkAt = receivedAt
+  if (current.writeError) return Promise.reject(current.writeError)
+  if (current.queuedBytes + samples.byteLength > MAX_CAPTURE_QUEUE_BYTES) {
+    current.writeError = new RecordingError('Capture queue overflow; partial recording saved')
+    emit('recording:captureWarning', {
+      kind: 'graph', state: 'lost', message: 'Recording could not keep up. Saving recoverable audio.'
+    })
+    void stopRecording().catch((err: unknown) => console.error('[recorder] overflow stop failed:', err))
+    return Promise.reject(current.writeError)
   }
-  session.writer.write(samples)
+  current.queuedBytes += samples.byteLength
+  const task = current.writeTail.then(async () => {
+    if (current.writeError) throw current.writeError
+    if (!firstChunk) await padGapIfNeeded(current, receivedAt)
+    await current.writer.write(samples)
+  }).catch((err: unknown) => {
+    current.writeError = err instanceof Error ? err : new Error(String(err))
+    emit('recording:captureWarning', {
+      kind: 'graph', state: 'lost', message: 'Recording write failed. Saving recoverable audio.'
+    })
+    if (session === current) {
+      void stopRecording().catch((stopError: unknown) => console.error('[recorder] emergency stop failed:', stopError))
+    }
+    throw current.writeError
+  }).finally(() => {
+    current.queuedBytes -= samples.byteLength
+  })
+  current.writeTail = task.catch(() => undefined)
+  return task
 }
 
 export function setPaused(paused: boolean): void {
@@ -291,9 +352,35 @@ export interface RecordingSummary {
 }
 
 /** Closes the file and leaves the recording ready to play. */
-export async function stopRecording(): Promise<RecordingSummary> {
+let stopping: Promise<RecordingSummary> | null = null
+
+export function acknowledgeRecordingFlush(recordingId: string): void {
+  if (session?.recordingId === recordingId) session.resolveFlush?.()
+}
+
+export function stopRecording(): Promise<RecordingSummary> {
+  if (stopping) return stopping
   if (!session) throw new RecordingError('No recording in progress')
   const current = session
+  stopping = finishRecording(current).finally(() => { stopping = null; setCaptureActive(false) })
+  return stopping
+}
+
+async function finishRecording(current: Session): Promise<RecordingSummary> {
+  await new Promise<void>((resolve) => {
+    // The renderer may spend up to 1.5 s waiting for a worklet stop credit
+    // and another 1.5 s draining its IPC deliveries before acknowledging.
+    const timer = setTimeout(() => {
+      console.warn('[recorder] renderer did not acknowledge the final audio flush')
+      resolve()
+    }, 3500)
+    current.resolveFlush = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    emit('recording:flushRequested', { recordingId: current.recordingId })
+  })
+  current.resolveFlush = null
   session = null
   stopWatchdog()
   // Every window still forwarding audio blocks (the renderer that owns the
@@ -304,41 +391,63 @@ export async function stopRecording(): Promise<RecordingSummary> {
 
   setRecordingStatus(current.recordingId, 'normalizing')
 
-  const { durationMs } = await current.writer.close()
-
-  // A take that captured nothing must not be kept. Byte count is not the
-  // test: system-audio loopback with nothing playing produces a full-length
-  // file of zeroes, which is silent but far from empty.
-  //
-  // measurePeak reading the file at all is not guaranteed, rare as that
-  // should be — treated the same as genuinely silent rather than failing the
-  // whole stop over it.
-  const peak = await measurePeak(current.writer.path).catch((err: unknown) => {
-    console.warn('[recorder] could not read back the recording; treating it as silent:', err)
-    return 0
-  })
-  const silent = peak < SILENCE_PEAK_THRESHOLD
-
-  if (silent) {
-    console.log(`[recorder] discarding silent recording (peak ${peak.toFixed(5)})`)
-    await rm(current.writer.path, { force: true })
-    setRecordingStatus(current.recordingId, 'failed', 'No audio was captured')
-    const summary = { recordingId: current.recordingId, durationMs: 0, silent: true }
+  await current.writeTail
+  let durationMs: number
+  try {
+    durationMs = (await current.writer.close()).durationMs
+  } catch (err) {
+    console.warn('[recorder] WAV finalization failed; recovering partial audio:', err)
+    await current.writer.abort()
+    try {
+      durationMs = await repairWavHeader(current.writer.path)
+    } catch (repairError) {
+      console.error('[recorder] partial WAV needs manual recovery:', repairError)
+      durationMs = 0
+    }
+    setRecordingDuration(current.recordingId, durationMs)
+    setRecordingSourcePath(current.recordingId, current.writer.path)
+    setRecordingStatus(
+      current.recordingId,
+      durationMs > 0 ? 'ready' : 'failed',
+      'Recording stopped after a write error. The partial audio was retained for recovery.'
+    )
+    const summary = { recordingId: current.recordingId, durationMs, silent: false }
     emit('recording:stopped', summary)
     focusMainWindow()
     return summary
   }
 
+  // Keep the original WAV for silence and read-back failures. A failed peak
+  // check cannot establish whether audio was captured.
+  const assessment = await assessAudioPeak(
+    () => measurePeak(current.writer.path).catch((err: unknown) => {
+      console.warn('[recorder] could not verify recorded audio:', err)
+      throw err
+    }),
+    SILENCE_PEAK_THRESHOLD
+  )
+  const silent = assessment === 'silent'
+  const warning =
+    current.writeError
+      ? current.writeError.message.includes('WAV size limit')
+        ? 'Recording reached the WAV size limit. Audio up to that point was saved.'
+        : 'Recording could not keep up with storage. The partial audio was saved.'
+      : assessment === 'silent'
+      ? 'No audio was detected. The recording was saved so you can review it.'
+      : assessment === 'unknown'
+        ? 'Audio verification failed. The recording was saved; review it before relying on it.'
+        : null
+
   setRecordingDuration(current.recordingId, durationMs)
   setRecordingSourcePath(current.recordingId, current.writer.path)
-  setRecordingStatus(current.recordingId, 'ready')
+  setRecordingStatus(current.recordingId, 'ready', warning)
   if (current.markers.length > 0) {
     setRecordingMarkers(current.recordingId, current.markers, durationMs)
   }
   // Best-effort, no-op if no model is downloaded yet — see triggerAutoTranscribe's doc comment.
-  triggerAutoTranscribe(current.recordingId)
+  if (assessment === 'audible' && !current.writeError) triggerAutoTranscribe(current.recordingId)
 
-  const summary = { recordingId: current.recordingId, durationMs, silent: false }
+  const summary = { recordingId: current.recordingId, durationMs, silent }
   emit('recording:stopped', summary)
   focusMainWindow()
   return summary
@@ -346,6 +455,7 @@ export async function stopRecording(): Promise<RecordingSummary> {
 
 /** Aborts and deletes everything captured so far, including the row. */
 export async function cancelRecording(): Promise<void> {
+  if (stopping) throw new RecordingError('Recording is already stopping')
   if (!session) return
   const current = session
   session = null
@@ -354,9 +464,11 @@ export async function cancelRecording(): Promise<void> {
   emit('recording:discarded', { recordingId: current.recordingId })
   focusMainWindow()
 
-  await current.writer.close().catch(() => undefined)
-  await rm(current.writer.path, { force: true })
-
-  deleteRecording(current.recordingId)
-  await rm(recordingMediaDir(current.recordingId), { recursive: true, force: true })
+  try {
+    await current.writer.close().catch(() => undefined)
+    deleteRecording(current.recordingId)
+    await deleteRecordingMedia(current.recordingId)
+  } finally {
+    setCaptureActive(false)
+  }
 }

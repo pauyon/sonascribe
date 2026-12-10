@@ -1,0 +1,97 @@
+# SonaScribe implementation progress
+
+## Revision 2 implementation report — 2026-12-09 (current)
+
+Baseline: `main` at `2d7b80e` with the pre-existing modified `package-lock.json` preserved. The tables below supersede the historical checkpoints later in this file. No package was published, no real user library was opened, and no model or recording binary was added to git.
+
+| Task | Result and evidence | Remaining acceptance work |
+| --- | --- | --- |
+| BASE-01/02 | Inventory and Node safety runner added. `npm run test:safety`: 33 passing focused tests. | None for the runner. |
+| REC-01 | Quiet, silent and unreadable-peak recordings retain their WAV and show a warning. Silent live IPC case passed smoke. | Real device variety. |
+| REC-02 | WAV errors are observed, writes await drain with bounded queues and deadlines, and recoverable partial audio is retained. Injected `ENOSPC` and slow stream tests pass. | Real disk-full and EIO hardware test not run. |
+| REC-03 | Worklet flushes the final block with credit-based delivery and stop acknowledgment. Main's 3.5 s acknowledgment deadline covers the renderer's bounded 3 s flush/drain path. Final partial block and saturated-credit tests pass. Real Record screen start/stop saved playable audio in Electron smoke. | Renderer crash during handshake still needs fault injection. |
+| REC-04a/b | Automatic media orphan deletion removed. Explicit delete checks a library marker and known filenames. Custom media uses an owned subroot; clean old roots can be adopted, shared old roots migrate known ID directories with verified copies. A 14-migration legacy fixture upgraded to 15, moved its WAV, rewrote its path, and left an unrelated file untouched. Canonical overlap checks reject a relocation target nested through a junction/symlink; fixture passes. | Large interrupted relocation on physical storage. |
+| REC-05 | RF64 is used as the compatible one-file alternative after verifying FFmpeg, Whisper, Parakeet, Chromium playback/seek and waveform parsing. New WAVs reserve `ds64`, convert at 4 GiB, and sync once at stop. Header updates retry partial writes. A reduced-threshold test checked exact sample bytes; interrupted RIFF/RF64 repair and truncated-fmt tests passed. A sparse 4 GiB fixture converted and sought near its end in Chromium (74/74 smoke with optional large fixture). | Real uninterrupted recording across 4 GiB on physical storage remains untested. |
+| REC-06 | Main Record, mini recorder and native close paths require a deliberate discard action with elapsed time. | Manual mini-window and native-dialog visual check. |
+| SEC-01 | Only credential-free HTTPS URLs reach `shell.openExternal`; security tests pass. Search of current logging call sites found no explicit transcript content logging. | Runtime malicious-link probe. |
+| SEC-02 | ASR downloads use pinned repository revisions, exact sizes, SHA-256 and strict resume ranges. FFmpeg uses a dated build. All 16 configured assets have locked sizes/digests; extraction rejects path traversal and links, and installed files get integrity markers. The two ONNX downloads now use immutable GitHub asset IDs and fresh GETs matched their pinned SHA-256. NeMo's Apache-2.0 license and the segmentation license are packaged with models; a third-party notices folder ships with each installer. | **Partial:** final redistribution/notice review for ONNX conversion and bundled library dependencies; Mac/Linux archives not fetched here. |
+| RAG-01 | Model and chunk-version isolation, aligned BLOB copy, vector shape/finite/norm checks, selected-model index counts. Existing 1.0.6 chunks remain readable under the same algorithm. | Live Ollama model-switch fixture. |
+| RAG-02 | Append-only migration 15 adds monotonic transcript revisions. Index replacement checks the revision inside its transaction. Rapid edits debounce and per-recording jobs serialize. Upgrade/revision test passes. | Live out-of-order Ollama fixture. |
+| SEC-03 | Retrieved excerpts are JSON data in a user turn, never part of the system instruction. JSX renders answer and transcript as text; adversarial prompt fixture test passes. | Model-output adversarial behavior cannot be guaranteed by prompt text. No model-directed tools exist. |
+| AI-01 | Ask has cancel IPC/UI and bounded HTTP requests; embedding batches are capped and malformed responses rejected. Non-loopback Ollama Settings URL warns and asks for confirmation. Loopback mock smoke covered successful cited Ask, cancellation of a hung request, malformed response and oversized input. | Remote URL manual UI review. |
+| PERF-01 | Added `scripts/benchmark-asr.mjs` and `docs/benchmarks/cpu-baseline.json` with three synthetic fixtures, hashes and medians. 10-minute CPU/BLAS tiny.en median 71.5 s, RTF 0.119. `scripts/benchmark-speech.mjs` measures real speech, WER, timestamps, model load and detected backend on three CC BY 4.0 LibriSpeech clips; see `docs/benchmarks/librispeech-tiny-en-windows-cpu.json`. | Peak child RSS, GPU/VRAM and sustained real-speech measures not run. |
+| PERF-02/03 | Existing CPU backend and silence-aware Parakeet chunking preserved. Boundary tests for chunk text and timing added. Three LibriSpeech clips show tiny.en WER 3/62 = 4.8% and ordered segment timestamps; a repeated 44.7 s speech fixture has 3/129 errors on both CPU and CUDA, with ordered segment timestamps. On RTX 3050 Ti, pinned CUDA 12.4 CLI loaded the GPU and ran that fixture in 1.40 s median versus 2.15 s CPU; 10-minute synthetic tone was 27.4 s versus 71.5 s. CUDA 11.8 archive lacked required cuBLAS DLLs and silently fell back to CPU. | **Partial:** no RX 7900 XT Vulkan benchmark, no general adaptive chunk quality comparison, no optional app backend download/settings. The pinned release has no Vulkan CLI archive. No backend or chunking default changed. |
+| PERF-04 | Shared one-slot native inference gate across transcription/diarization queues; new jobs wait while recording, and thread counts shrink for jobs starting during capture. Cancellation and slot tests pass. | Active already-running process priority and Windows process-tree kill under fault injection. |
+| REL-01 | Documented closed-app profile backup/restore. Startup path repair prefers the selected owned root even when an original absolute path still exists; a copied fixture restored with matching WAV hashes and transcript. Portable Library Bundle export now writes v2 checksum manifests last and refuses overwrite; import validates the manifest and WAV, uses exclusive audio placement, resumes matching orphan audio, and commits metadata and transcript together. Isolated Electron fixture verified corrupt hash rejection, interrupted import resume, transaction rollback, matching WAV hash, marker note and transcript. Legacy v1 bundles remain accepted. | Cold-profile restore remains a documented closed-app operation; no scheduled backup or one-click profile overwrite UI. |
+| REL-02 | Windows development build, live smoke and an unsigned local x64 NSIS installer built successfully. The package resolves the `win` sidecar directory; 40 packaged binaries, models and notice files matched staged SHA-256 hashes. Release workflow now has separate Mac arm64/x64 jobs and a Linux x64 AppImage job, with safety tests. Electron, React Router and Undici were patched; production `npm audit --omit=dev` reports zero findings. | Mac/Linux build and clean install, actual installer upgrade, signing/notarization and final license notices require those targets and release review. The full development audit still reports 11 moderate transitive packaging findings. |
+| REL-03 | README and CLAUDE architecture maps updated. Settings provides a redacted diagnostic report with versions, resource figures and aggregate failure counts, excluding audio, paths and transcript text. Live smoke checked redaction. | Manual clipboard and first-run documentation review. |
+
+Verification: a clean `npm ci`, `npm run typecheck`, `npm run test:safety` (33 tests), `npm run build`, `git diff --check`, `node scripts/fetch-sidecars.mjs --verify-lock` (16 assets), isolated Electron bundle restore, and Windows `npm run smoke` (73/73 after the Electron/React Router updates) passed. The smoke run used `.smoke-cache/post-upgrade/sonascribe` with Chromium's fake media device, never the real user profile. The extra smoke checks cover RF64 playback/seek and invalid capture rate. The ordinary `npm run dist:win -- --publish never` produced an unsigned x64 NSIS installer with icon/metadata editing retained and signing skipped when no certificate is configured. The local installer is `dist/SonaScribe-1.0.6-setup.exe` (SHA-256 `11B421FA1755365EB30841E336BC47CB4CE1C1C9F7EA6650CAD6C88E4E7555FF`). Forty packaged sidecar, model and notice files matched staged SHA-256 hashes. A sparse 4 GiB RF64 fixture was also played and sought near its end in Chromium in an optional 74/74 smoke run before the dependency update. The upgrade, crash and restore fixtures used separate `.smoke-cache` profiles. Windows real-device capture, low-disk failure, macOS and Linux were not tested. The pinned CUDA 12.4 CLI was verified locally on RTX 3050 Ti outside the app; see the speech and synthetic benchmark JSON files.
+
+The release gate remains open because real device and failure testing, Radeon/Vulkan verification, macOS/Linux installation, a clean install and installer upgrade, signing/notarization and final third-party redistribution review are incomplete. The remaining tasks are listed as partial rather than marked complete.
+
+The new `scripts/test-windows-release.ps1` full run passed `npm ci`, all 33 safety tests, sidecar lock and fetch, build, isolated bundle restore, 73/73 live smoke checks, and an unsigned NSIS installer. Its result bundle is under ignored `.smoke-cache/windows-release-qa.53a00a07/`; the installer hash above is from that run. A packaged candidate also opened a disposable profile created by the genuine 1.0.5 app and preserved its imported WAV SHA-256 and marker note. This checks profile migration, but not running the installer over an older installation. `scripts/test-macos-release.sh` and the platform handoff guides are committed for external testing, but the macOS script has only passed a Bash syntax check on this Windows host. See `docs/windows-release-test.md` and `docs/macos-release-test.md` for what each result is for and how to report it.
+
+## Revision 2 checkpoint — 2026-12-09
+
+The active specification is `SONASCRIBE_IMPLEMENTATION_PLAN_REV2.md`. Its deferred cloud AI, MCP, device adapter, extra codec, and structured-notes features are outside this work. Two factual corrections: the old `sweepOrphanedMedia` **was called** by `main/index.ts` before REC-04a removed it, and `audio-chunks.ts` uses a name prefix for temporary directories, not a library-specific ownership marker. The revision's note that REC-01 left `silent` unused was already fixed before this checkpoint.
+
+| Task | Current result | Verification still required |
+| --- | --- | --- |
+| REC-04b | Custom folders now contain an app-owned `SonaScribe Recordings` subroot with a library-specific marker. Clean legacy roots are adopted in place; shared roots migrate known recording directories. Directory copies are SHA-256 verified before source removal or database path updates. | Electron upgrade from a real 1.0.6 fixture, fresh install, and linked-parent edge cases. |
+| REC-02 | The WAV stream now handles `error`, waits for `drain`, caps its internal buffer, and times out stalled writes. Main serializes a bounded capture queue, reports overflow, and retains partial audio on finalization failure. The renderer caps pending IPC deliveries. | Electron slow-disk and disk-full runs; real disk-full is Not run. |
+| REC-03 | The worklet uses eight delivery credits, flushes its final partial block on `stop`, and sends an acknowledgment. Main requests flush from the capture window before closing the writer, including stops initiated by the mini window. | Electron capture/stop and renderer-shutdown smoke runs. |
+| REC-06 | Record view uses a destructive-action dialog, mini controls use `window.confirm`, and the native close dialog states elapsed time. | Visual/manual verification in both windows. |
+
+Focused checks: `npm run test:safety` passes 12 tests, including ownership, relocation, slow write, injected `ENOSPC`, exact final worklet block, and worklet overflow. `npm run build` passes. The full Electron smoke suite remains Not run because this checkout lacks the Electron executable and FFmpeg sidecar. Phase 1 release gate remains open; REC-05 rollover is next.
+
+## Baseline — 2026-12-09
+
+- Commit `2d7b80ebb45cfcc3e73f0190a70d255d035a10f4`, branch `main`, app `1.0.6`.
+- Windows host, Node `24.16.0`, npm `11.13.0`. Installed `electron` package: `42.9.3`. The Electron executable and bundled sidecars are absent from this checkout; installed sidecar versions could not be measured.
+- Existing user change at start: `package-lock.json` modified. It was left untouched. No real user library was opened.
+- Available scripts: `typecheck`, `build`, `smoke`, `sidecars`, platform packaging scripts. No preexisting unit runner or lint script. The smoke script requires a running Electron app, an isolated `--user-data-dir`, and bundled FFmpeg.
+- Architecture: `src/renderer/src/lib/capture.ts` and `routes/Record.tsx` capture PCM; `src/preload/index.ts` bridges typed IPC; `src/main/ipc/index.ts` calls `services/recorder.ts`, `services/importer.ts`, and `db/recordings.ts`; `services/storage.ts` selects the media root. SQLite schema is migrated in `db/index.ts` with 14 migrations in `db/migrations.ts`. Startup repair is in `db/repair-paths.ts`; storage relocation is in `services/storage.ts`.
+- Baseline `npm run typecheck`: pass. Baseline Electron smoke: not run because the Electron executable and FFmpeg sidecar are absent.
+
+## Verified audit findings
+
+| Finding | Evidence at baseline | Status |
+| --- | --- | --- |
+| REC-01 peak-read failure deletes original | `services/recorder.ts` caught a `measurePeak` rejection as zero, then removed the WAV | Fixed in source; smoke pending |
+| REC-04 startup orphan sweep deletes unrelated entries | `services/media-cleanup.ts` recursively removed every root entry not in `listRecordingIds`; `main/index.ts` called it at startup | Automatic sweep removed; full ownership and recovery design pending |
+| REC-02 stream backpressure | `services/wav-writer.ts` ignored the result of `stream.write`; `routes/Record.tsx` did not await chunk IPC | Confirmed, pending |
+| REC-03 partial worklet block | `recorder-worklet.js` flushes only at 4,096 samples; `capture.ts` closes without a flush acknowledgment | Confirmed, pending |
+| REC-05 RIFF size limit | `wav-writer.ts` writes 32-bit sizes with no rollover | Confirmed, pending |
+| RAG-01 model isolation | `db/chunks.ts` stores model IDs; retrieval isolation needs a focused trace | Pending verification |
+| RAG-02 stale reindex | `services/search.ts` asynchronously embeds then replaces chunks with no revision guard | Confirmed, pending |
+| AI-01 Ollama timeouts | `services/ollama.ts` uses `fetch` without explicit timeout on several paths | Confirmed, pending |
+| SEC-02 floating FFmpeg release | `scripts/fetch-sidecars.mjs` uses `FFMPEG_BTBN_TAG = 'latest'` | Confirmed, pending |
+| SEC-02 model integrity | `services/models.ts` checks GGML magic and nonzero size | Confirmed, pending |
+| SEC-03 prompt boundaries | `services/answering.ts` places excerpts in a system message | Confirmed, pending |
+
+## REC-01 — preserve recordings on failed validation
+
+- Status: source fix complete; acceptance pending Electron smoke.
+- `services/recorder.ts` now stores the WAV, duration, path, and markers for silent or unverifiable takes. It persists a visible warning and skips automatic transcription for those cases. A successful peak check still follows the existing path.
+- `services/audio-validation.ts` separates audible, silent, and unknown results. `Record.tsx` opens the saved take, and the library/editor/trim views display the warning.
+- `scripts/tests/safety.test.mjs` covers zero amplitude, quiet audio, ordinary audio, read failure, and invalid peak values. The smoke suite now expects a retained silent WAV and warning.
+- No schema migration or remote data transfer. Existing recordings and IPC response fields remain compatible.
+
+## REC-04 — stop unsafe automatic deletion
+
+- Status: partial. The startup orphan sweep is disabled. Explicit deletion now removes only `recording.wav` and its peak caches in a UUID directory, after rejecting linked directories. Unknown files and nested folders remain.
+- `scripts/tests/safety.test.mjs` covers unrelated root files, nested files, unknown files, invalid IDs, and a linked recording directory.
+- Remaining: app ownership marker, quarantine/restore UI and retention policy, conservative relocation with verification and resume, race-resistant canonical containment, representative legacy library fixtures. Existing `storage.ts` relocation still uses copy-then-delete on cross-volume moves.
+
+## Verification
+
+| Command | Result |
+| --- | --- |
+| Baseline `npm run typecheck` | Pass |
+| `npm run test:safety` | 3 tests pass |
+| `npm run build` | Pass; includes both TypeScript checks |
+| `git diff --check` | Pass after whitespace cleanup |
+| `npm run smoke` | Not run: Electron executable and FFmpeg sidecar absent |
+
+The safety tests use fresh OS temporary directories and synthetic bytes. No real recording or live database was used. Hardware capture, disk-full behavior, restart recovery, and migration remain unverified. Phase 1 release gate remains open; next work is REC-02/03 and the remaining REC-04 recovery and relocation work.

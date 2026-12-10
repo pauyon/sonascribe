@@ -1,18 +1,19 @@
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { copyFile, link, lstat, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Cut, Marker, Recording } from '@shared/types'
-import { getRecording, insertRecordingFromBundle, listRecordings } from '../db/recordings'
+import type { Recording } from '@shared/types'
+import { getRecording, listRecordings } from '../db/recordings'
+import { insertBundleAtomically } from '../db/bundle-import'
 import { listSpeakers } from '../db/speakers'
-import {
-  getUtterances,
-  insertTranscriptFromBundle,
-  type BundleSpeakerInput,
-  type BundleUtteranceInput
-} from '../db/transcript'
+import { getUtterances } from '../db/transcript'
 import { recordingMediaDir } from './storage'
 import { safeFileName } from './transcript-export'
 import { emit } from '../ipc/events'
 import { showOpenDialog } from './dialogs'
+import { readWavInfo } from './wav'
+import { BUNDLE_FORMAT_VERSION, parseBundleManifest, type BundleManifest } from './bundle-validation'
 
 /**
  * Export/import of a full recording — audio plus everything the app knows
@@ -36,37 +37,14 @@ import { showOpenDialog } from './dialogs'
 
 const MANIFEST_FILE = 'manifest.json'
 const AUDIO_FILE = 'recording.wav'
-const FORMAT_VERSION = 1
-
-interface BundleManifest {
-  formatVersion: typeof FORMAT_VERSION
-  exportedAt: number
-  recording: {
-    id: string
-    title: string
-    createdAt: number
-    durationMs: number | null
-    source: Recording['source']
-    cuts: Cut[]
-    markers: Marker[]
-    modelId: string | null
-    language: string | null
-    transcriptPreview: string | null
-    // Never anything but 'ready' or 'none' — a mid-run/failed status is a
-    // process state on the *source* machine, not portable data.
-    transcriptStatus: 'ready' | 'none'
-    speakerStatus: 'ready' | 'none'
-  }
-  speakers: BundleSpeakerInput[]
-  utterances: BundleUtteranceInput[]
-}
-
-function buildManifest(recording: Recording): BundleManifest {
+const FORMAT_VERSION = BUNDLE_FORMAT_VERSION
+function buildManifest(recording: Recording, audio: { bytes: number; sha256: string }): BundleManifest {
   const speakers = listSpeakers(recording.id)
   const utterances = getUtterances(recording.id)
   return {
     formatVersion: FORMAT_VERSION,
     exportedAt: Date.now(),
+    audio,
     recording: {
       id: recording.id,
       title: recording.title,
@@ -99,13 +77,36 @@ function buildManifest(recording: Recording): BundleManifest {
   }
 }
 
+async function hashAudio(path: string): Promise<{ bytes: number; sha256: string }> {
+  const info = await stat(path)
+  if (!info.isFile() || info.size === 0) throw new Error('Bundle audio is missing or empty')
+  const hash = createHash('sha256')
+  let bytes = 0
+  for await (const block of createReadStream(path)) {
+    hash.update(block)
+    bytes += block.length
+  }
+  if (bytes !== info.size) throw new Error('Bundle audio changed while it was being read')
+  return { bytes, sha256: hash.digest('hex') }
+}
+
 /** Writes one recording's bundle folder inside `destFolder`, returning the bundle folder's own path. */
-async function writeBundle(recording: Recording, destFolder: string): Promise<string> {
+export async function writeBundle(recording: Recording, destFolder: string): Promise<string> {
   if (!recording.sourcePath) throw new Error(`"${recording.title}" has no audio to export yet`)
   const folder = join(destFolder, `${safeFileName(recording.title, 'recording')}-${recording.id}`)
-  await mkdir(folder, { recursive: true })
-  await copyFile(recording.sourcePath, join(folder, AUDIO_FILE))
-  await writeFile(join(folder, MANIFEST_FILE), JSON.stringify(buildManifest(recording), null, 2), 'utf8')
+  // Refuse to overwrite an older backup. The manifest is written last, so an
+  // interrupted export cannot masquerade as a complete bundle.
+  await mkdir(folder)
+  const sourceIntegrity = await hashAudio(recording.sourcePath)
+  const audioDest = join(folder, AUDIO_FILE)
+  await copyFile(recording.sourcePath, audioDest, constants.COPYFILE_EXCL)
+  const copiedIntegrity = await hashAudio(audioDest)
+  if (copiedIntegrity.sha256 !== sourceIntegrity.sha256 || copiedIntegrity.bytes !== sourceIntegrity.bytes) {
+    throw new Error('Exported audio did not match its source; the incomplete folder was retained')
+  }
+  await writeFile(join(folder, MANIFEST_FILE), JSON.stringify(buildManifest(recording, copiedIntegrity), null, 2), {
+    encoding: 'utf8', flag: 'wx'
+  })
   return folder
 }
 
@@ -156,23 +157,76 @@ export async function exportLibraryBundle(): Promise<{ path: string; count: numb
   return { path: destFolder, count: recordings.length }
 }
 
-async function readManifest(folder: string): Promise<BundleManifest | null> {
+export async function readManifest(folder: string): Promise<BundleManifest | null> {
   try {
-    const raw = await readFile(join(folder, MANIFEST_FILE), 'utf8')
-    const parsed = JSON.parse(raw) as BundleManifest
-    if (parsed.formatVersion !== FORMAT_VERSION || !parsed.recording?.id) return null
-    return parsed
+    const manifestPath = join(folder, MANIFEST_FILE)
+    if ((await stat(manifestPath)).size > 50_000_000) return null
+    const raw = await readFile(manifestPath, 'utf8')
+    return parseBundleManifest(JSON.parse(raw) as unknown)
   } catch {
     return null
   }
 }
 
 /** Copies the bundle's audio into place and recreates its DB rows. Assumes the id isn't already present — callers check that first. */
-async function importOneBundle(folder: string, manifest: BundleManifest): Promise<void> {
-  const audioDest = join(recordingMediaDir(manifest.recording.id), AUDIO_FILE)
-  await copyFile(join(folder, AUDIO_FILE), audioDest)
+export async function importOneBundle(folder: string, manifest: BundleManifest): Promise<void> {
+  const audioSource = join(folder, AUDIO_FILE)
+  const sourceIntegrity = await hashAudio(audioSource)
+  if (manifest.formatVersion === 2 &&
+      (manifest.audio?.sha256 !== sourceIntegrity.sha256 || manifest.audio.bytes !== sourceIntegrity.bytes)) {
+    throw new Error('Bundle audio failed its SHA-256 or size check')
+  }
+  const wav = await readWavInfo(audioSource)
+  if (wav.dataBytes === 0 || wav.bitsPerSample !== 16) throw new Error('Bundle audio is not a usable PCM WAV')
+  if ((await stat(audioSource)).size < wav.dataOffset + wav.dataBytes) {
+    throw new Error('Bundle WAV is truncated')
+  }
+  if (manifest.recording.durationMs !== null &&
+      Math.abs(manifest.recording.durationMs - wav.durationMs) > 1000) {
+    throw new Error('Bundle duration does not match its audio')
+  }
+  const dir = recordingMediaDir(manifest.recording.id)
+  const audioDest = join(dir, AUDIO_FILE)
+  const staging = join(dir, `.incoming-${randomUUID()}.wav`)
+  try {
+    await copyFile(audioSource, staging, constants.COPYFILE_EXCL)
+    const copied = await hashAudio(staging)
+    if (copied.sha256 !== sourceIntegrity.sha256 || copied.bytes !== sourceIntegrity.bytes) {
+      throw new Error('Restored audio did not match its bundle')
+    }
+    try {
+      // Hard-link creation is atomic and exclusive; an existing destination
+      // is never replaced. Both names live on the same volume.
+      await link(staging, audioDest)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        const destInfo = await lstat(audioDest)
+        if (!destInfo.isFile() || destInfo.isSymbolicLink()) {
+          throw new Error('Existing destination is not a regular audio file')
+        }
+        const existing = await hashAudio(audioDest)
+        if (existing.sha256 !== sourceIntegrity.sha256 || existing.bytes !== sourceIntegrity.bytes) {
+          throw new Error('A different audio file already exists for this recording ID')
+        }
+      } else if (['ENOTSUP', 'EOPNOTSUPP', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+        // Some removable and cloud-backed filesystems do not support hard
+        // links. Exclusive copy is slower but still refuses overwrites.
+        await copyFile(staging, audioDest, constants.COPYFILE_EXCL)
+        const copiedDest = await hashAudio(audioDest)
+        if (copiedDest.sha256 !== sourceIntegrity.sha256 || copiedDest.bytes !== sourceIntegrity.bytes) {
+          throw new Error('Restored audio did not match after copying to its final location')
+        }
+      } else {
+        throw error
+      }
+    }
+  } finally {
+    await unlink(staging).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') console.warn('[bundle] could not remove staging audio:', error)
+    })
+  }
 
-  insertRecordingFromBundle({
+  insertBundleAtomically({
     id: manifest.recording.id,
     title: manifest.recording.title,
     createdAt: manifest.recording.createdAt,
@@ -186,11 +240,7 @@ async function importOneBundle(folder: string, manifest: BundleManifest): Promis
     language: manifest.recording.language,
     transcriptPreview: manifest.recording.transcriptPreview,
     speakerStatus: manifest.recording.speakerStatus
-  })
-
-  if (manifest.speakers.length > 0 || manifest.utterances.length > 0) {
-    insertTranscriptFromBundle(manifest.recording.id, manifest.speakers, manifest.utterances)
-  }
+  }, manifest.speakers, manifest.utterances)
 
   const updated = getRecording(manifest.recording.id)
   if (updated) emit('recording:updated', updated)

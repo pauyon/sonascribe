@@ -1,11 +1,13 @@
 import { createWriteStream } from 'node:fs'
-import { open, rename, rm, stat } from 'node:fs/promises'
+import { rename, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
 import { MODELS, findModel, modelDownloadUrl, type ModelSpec, type ModelStatus } from '@shared/models'
 import { modelsPath } from '../paths'
 import { emit } from '../ipc/events'
+import { verifyModelFile } from './model-integrity'
+import { validateModelResponse } from './model-download-response'
 
 /**
  * Download and inventory management for ASR models.
@@ -48,39 +50,8 @@ async function sizeOf(path: string): Promise<number> {
   }
 }
 
-/**
- * ggml's magic, written as a little-endian uint32.
- *
- * On disk the bytes therefore read "lmgg", not "ggml" — comparing the
- * leading four bytes as ASCII rejects every valid model.
- */
-const GGML_MAGIC = 0x67676d6c
-
-/**
- * Verifies a file is really a ggml model.
- *
- * A truncated download or an HTML error page saved under the model's
- * filename would otherwise only surface as a confusing engine crash much
- * later.
- */
-async function hasValidMagic(path: string): Promise<boolean> {
-  try {
-    const handle = await open(path, 'r')
-    try {
-      const buf = Buffer.alloc(4)
-      const { bytesRead } = await handle.read(buf, 0, 4, 0)
-      return bytesRead === 4 && buf.readUInt32LE(0) === GGML_MAGIC
-    } finally {
-      await handle.close()
-    }
-  } catch {
-    return false
-  }
-}
-
 export async function isModelInstalled(id: string): Promise<boolean> {
-  const path = finalPath(id)
-  return (await sizeOf(path)) > 0 && (await hasValidMagic(path))
+  return verifyModelFile(finalPath(id), specFor(id))
 }
 
 /** Absolute path to an installed model, or null if it is not present. */
@@ -148,11 +119,15 @@ export async function downloadModel(id: string): Promise<string> {
   const target = finalPath(id)
   const part = partPath(id)
   const controller = new AbortController()
-  const state: ActiveDownload = { controller, receivedBytes: 0, totalBytes: null }
+  const state: ActiveDownload = { controller, receivedBytes: 0, totalBytes: spec.sizeBytes }
   active.set(id, state)
 
   try {
-    const alreadyHave = await sizeOf(part)
+    let alreadyHave = await sizeOf(part)
+    if (alreadyHave >= spec.sizeBytes) {
+      await rm(part, { force: true })
+      alreadyHave = 0
+    }
     const headers: Record<string, string> = {}
     if (alreadyHave > 0) headers.Range = `bytes=${alreadyHave}-`
 
@@ -170,13 +145,15 @@ export async function downloadModel(id: string): Promise<string> {
     // 206 means the server honoured the resume; 200 means it ignored the
     // Range header and is sending the whole file, so any partial data must
     // be dropped.
-    const resuming = response.status === 206 && alreadyHave > 0
+    const resuming = validateModelResponse(
+      response.status,
+      response.headers.get('Content-Range'),
+      response.headers.get('Content-Length'),
+      alreadyHave,
+      spec.sizeBytes
+    )
     state.receivedBytes = resuming ? alreadyHave : 0
-
-    const contentLength = Number(response.headers.get('Content-Length') ?? '')
-    state.totalBytes = Number.isFinite(contentLength)
-      ? state.receivedBytes + contentLength
-      : spec.sizeBytes
+    state.totalBytes = spec.sizeBytes
 
     let sinceLastEmit = 0
     const counter = new TransformStream<Uint8Array, Uint8Array>({
@@ -198,10 +175,10 @@ export async function downloadModel(id: string): Promise<string> {
       createWriteStream(part, { flags: resuming ? 'a' : 'w' })
     )
 
-    if (!(await hasValidMagic(part))) {
+    if (!(await verifyModelFile(part, spec))) {
       await rm(part, { force: true })
       throw new ModelDownloadError(
-        'Downloaded file is not a valid model. It may have been truncated — try again.'
+        'Downloaded file failed model integrity verification. Please try again.'
       )
     }
 

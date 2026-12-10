@@ -15,6 +15,7 @@ import {
 import { parseTokenTable } from './parakeet-parse'
 import { discardChunks, splitAudio } from './audio-chunks'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
+import { isCaptureActive } from './job-resources'
 
 /**
  * Runs NVIDIA Parakeet (TDT) via whisper.cpp's parakeet-cli.
@@ -94,7 +95,7 @@ export async function transcribeWithParakeet(
     `[parakeet] ${Math.round(chunks[chunks.length - 1].endMs / 60000)} minutes of audio split into ${chunks.length} windows`
   )
 
-  const coreBudget = options.threads ?? Math.max(1, cpus().length)
+  const coreBudget = options.threads ?? Math.max(1, isCaptureActive() ? Math.min(2, cpus().length) : cpus().length)
   const { workers, threads } = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
   console.log(`[parakeet] ${workers} worker(s) at ${threads} thread(s) each`)
 

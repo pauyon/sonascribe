@@ -16,6 +16,13 @@ import { emit } from '../ipc/events'
 
 export class OllamaError extends Error {}
 
+const STATUS_TIMEOUT_MS = 5_000
+const REQUEST_TIMEOUT_MS = 120_000
+
+function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  return signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+}
+
 interface OllamaTagsResponse {
   models: Array<{
     name: string
@@ -38,7 +45,7 @@ interface OllamaChatResponse {
 
 async function isReachable(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${baseUrl}/api/version`)
+    const res = await fetch(`${baseUrl}/api/version`, { signal: requestSignal(STATUS_TIMEOUT_MS) })
     return res.ok
   } catch {
     return false
@@ -70,8 +77,8 @@ export async function getStatus(): Promise<OllamaStatus> {
 
   try {
     const [versionRes, tagsRes] = await Promise.all([
-      fetch(`${baseUrl}/api/version`),
-      fetch(`${baseUrl}/api/tags`)
+      fetch(`${baseUrl}/api/version`, { signal: requestSignal(STATUS_TIMEOUT_MS) }),
+      fetch(`${baseUrl}/api/tags`, { signal: requestSignal(STATUS_TIMEOUT_MS) })
     ])
     const version = versionRes.ok ? ((await versionRes.json()) as OllamaVersionResponse).version : null
     const tags = tagsRes.ok ? ((await tagsRes.json()) as OllamaTagsResponse) : { models: [] }
@@ -145,7 +152,7 @@ export async function pullModel(modelName: string): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelName, stream: true }),
-      signal: controller.signal
+      signal: requestSignal(30 * 60_000, controller.signal)
     })
     if (!res.ok || !res.body) {
       throw new OllamaError(`Pull request failed: ${res.status} ${res.statusText}`)
@@ -192,12 +199,13 @@ export function cancelPull(modelName: string): void {
   activePulls.get(modelName)?.abort()
 }
 
-export async function deleteModel(modelName: string): Promise<void> {
+export async function deleteModel(modelName: string, signal?: AbortSignal): Promise<void> {
   const baseUrl = getRagServerUrl()
   const res = await fetch(`${baseUrl}/api/delete`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: modelName })
+    body: JSON.stringify({ model: modelName }),
+    signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
   if (!res.ok) {
     throw new OllamaError(await errorMessage(res, 'Delete request failed'))
@@ -214,32 +222,42 @@ export async function deleteModel(modelName: string): Promise<void> {
  * passage). Omitting them still produces valid vectors, just not ones that
  * reflect the model's own training setup.
  */
-async function embed(texts: string[], model: string, prefix: string): Promise<Float32Array[]> {
+async function embed(texts: string[], model: string, prefix: string, signal?: AbortSignal): Promise<Float32Array[]> {
   if (texts.length === 0) return []
+  if (texts.length > 32 || texts.some((text) => text.length > 16_000)) {
+    throw new OllamaError('Embedding batch is too large')
+  }
 
   const baseUrl = getRagServerUrl()
   const res = await fetch(`${baseUrl}/api/embed`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, input: texts.map((text) => prefix + text) })
+    body: JSON.stringify({ model, input: texts.map((text) => prefix + text) }),
+    signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
   if (!res.ok) {
     throw new OllamaError(await errorMessage(res, 'Embedding request failed'))
   }
 
   const body = (await res.json()) as OllamaEmbedResponse
-  if (body.embeddings.length !== texts.length) {
+  if (!Array.isArray(body.embeddings) || body.embeddings.length !== texts.length ||
+      body.embeddings.some((vector) => !Array.isArray(vector) || vector.length === 0 ||
+        vector.some((value) => typeof value !== 'number' || !Number.isFinite(value)))) {
     throw new OllamaError('Embedding response did not match the number of inputs')
   }
   return body.embeddings.map((vector) => new Float32Array(vector))
 }
 
-export function embedChunks(texts: string[], model: string): Promise<Float32Array[]> {
-  return embed(texts, model, 'search_document: ')
+export async function embedChunks(texts: string[], model: string): Promise<Float32Array[]> {
+  const vectors: Float32Array[] = []
+  for (let start = 0; start < texts.length; start += 32) {
+    vectors.push(...await embed(texts.slice(start, start + 32), model, 'search_document: '))
+  }
+  return vectors
 }
 
-export async function embedQuery(text: string, model: string): Promise<Float32Array> {
-  const [vector] = await embed([text], model, 'search_query: ')
+export async function embedQuery(text: string, model: string, signal?: AbortSignal): Promise<Float32Array> {
+  const [vector] = await embed([text], model, 'search_query: ', signal)
   return vector
 }
 
@@ -249,17 +267,22 @@ export interface ChatMessage {
 }
 
 /** One-shot (non-streaming) chat completion — see the plan's Verification note on why token streaming is deferred. */
-export async function chat(messages: ChatMessage[], model: string): Promise<string> {
+export async function chat(messages: ChatMessage[], model: string, signal?: AbortSignal): Promise<string> {
+  if (messages.some((message) => message.content.length > 100_000)) {
+    throw new OllamaError('Ask request is too large')
+  }
   const baseUrl = getRagServerUrl()
   const res = await fetch(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: false })
+    body: JSON.stringify({ model, messages, stream: false }),
+    signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
   if (!res.ok) {
     throw new OllamaError(await errorMessage(res, 'Chat request failed'))
   }
 
   const body = (await res.json()) as OllamaChatResponse
+  if (typeof body?.message?.content !== 'string') throw new OllamaError('Ollama returned an invalid chat response')
   return body.message.content.trim()
 }

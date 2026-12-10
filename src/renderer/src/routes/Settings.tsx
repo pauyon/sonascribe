@@ -24,6 +24,16 @@ export default function Settings(): React.JSX.Element {
   const [moving, setMoving] = useState(false)
   const [moveError, setMoveError] = useState<string | null>(null)
   const [showLogs, setShowLogs] = useState(false)
+  const [diagnosticStatus, setDiagnosticStatus] = useState<string | null>(null)
+
+  async function copyDiagnostics(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(await api.invoke('diagnostics:get'))
+      setDiagnosticStatus('Safe diagnostics copied')
+    } catch (err) {
+      setDiagnosticStatus(err instanceof Error ? err.message : 'Could not copy diagnostics')
+    }
+  }
 
   async function relocate(folder: string): Promise<void> {
     setMoveError(null)
@@ -97,7 +107,13 @@ export default function Settings(): React.JSX.Element {
             <span className="settings-card__row-label">View Logs</span>
             <Icon name="chevronRight" className="settings-card__row-chevron" />
           </button>
+          <button type="button" className="settings-card__row settings-card__row--link" onClick={() => void copyDiagnostics()}>
+            <span className="settings-card__row-icon"><Icon name="copy" /></span>
+            <span className="settings-card__row-label">Copy safe diagnostics</span>
+            <Icon name="chevronRight" className="settings-card__row-chevron" />
+          </button>
         </div>
+        {diagnosticStatus && <p className="settings-card__hint" role="status">{diagnosticStatus}</p>}
 
         <p className="settings-card__hint">
           Existing recordings are moved to the new folder — this can take a moment for a large

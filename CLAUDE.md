@@ -21,7 +21,7 @@ maintenance instruction.
   (renderer+shared) — an unused import is a compile error, not a lint warning.
 - **`node:sqlite`** (Node's built-in, not better-sqlite3) — zero native
   deps, confined to `src/main/db/`.
-- **No test framework** (no Jest/Vitest/Playwright). Verification is
+- **Focused Node safety tests** use `npm run test:safety`. Broader verification is
   `npm run typecheck`, `npm run smoke` (`scripts/smoke.mjs`, a hand-rolled CDP
   driver — see Testing below), and manual runs.
 - **ffmpeg** normalizes an *imported* file to WAV and resamples a recording's
@@ -72,14 +72,20 @@ src/
                               chunks, or every recording's for a library-wide Ask
       repair-paths.ts       startup repair: repoint stale paths, resolve interrupted
                             recordings/transcriptions
+      bundle-import.ts      one transaction for restored recording, speakers and words
       settings.ts            typed key/value accessors — recording settings + chosen
                             transcription engine/model/language + Ollama server URL/models
     services/                               everything that isn't SQL or IPC wiring
       recorder.ts             owns the in-progress WavWriter; start/chunk/pause/stop/cancel;
-                               discards a recording whose peak level never cleared silence
+                               retains silent recordings and reports verification warnings
       importer.ts              ffmpeg-normalize an imported file to WAV, serially queued
-      ffmpeg.ts, wav.ts, wav-writer.ts, peaks.ts    audio normalize/extract/waveform/ASR-resample
-      media-cleanup.ts        deletes a recording's media dir; sweeps orphaned ones at startup
+      ffmpeg.ts, wav.ts, wav-writer.ts, wav-repair.ts, wav-header-write.ts, peaks.ts
+                              audio normalize/extract/waveform/ASR-resample; RF64 close and crash repair
+      bundle.ts, bundle-validation.ts   portable audio plus transcript export/import;
+                              v2 size/SHA-256 manifests and exclusive restore
+      media-cleanup.ts        removes recognized media after explicit deletion; no startup orphan sweep
+      media-ownership.ts      library marker and legacy-root adoption checks
+      verified-media-move.ts  hashed relocation before source removal
       storage.ts               where recordings' media lives (default or user-chosen) and the
                                 only place allowed to move it — see "Decisions worth knowing"
       sidecars.ts               resolves ffmpeg/whisper-cli/parakeet-cli (packaged / dev / PATH)
@@ -165,13 +171,15 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
    `WavWriter`. `writeChunk` pads a late-arriving block with silence first
    when wall-clock has pulled ahead of audio-time-written, so a recovery's
    gap doesn't shift everything after it out of position, and a separate
+   bounded write queue and worklet credits prevent an unlimited IPC backlog.
+   Stop requests flush the final partial worklet block before WAV finalization.
+   A write error retains recoverable partial audio. A separate
    watchdog notices chunks stopping altogether (`recording:captureWarning`,
    relayed to every window including the mini controls one, which has no
    `getUserMedia` access of its own to detect this directly). `stopRecording`
-   reads back the file's peak level and discards (deletes the file, marks the
-   row `failed`) anything that never cleared a silence threshold —
-   system-audio loopback with nothing playing produces a full-length file of
-   digital zeroes, which byte count alone wouldn't catch.
+   reads back the file's peak level and warns if it is silent or cannot be
+   verified. The WAV remains available in either case; system-audio loopback
+   with nothing playing can produce a full-length file of digital zeroes.
 3. **Import** (`services/importer.ts`) — a picked or dropped file is
    normalized straight to WAV via ffmpeg (mono, 48 kHz, 16-bit PCM); the
    normalized file *is* `source_path`, there's no separate "original" kept
@@ -214,6 +222,11 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
    seeks once its audio metadata loads (`Editor.tsx`'s `location.state`
    effect) rather than a query-param deep link, since it's a one-shot
    jump, not a shareable URL.
+   Search filters by embedding model and chunk version; migration 15 and a
+   transactional revision check prevent stale asynchronous embeddings from
+   replacing a newer transcript. Ask requests carry a cancellation ID over
+   IPC. `ollama.ts` bounds HTTP requests and never treats a configured LAN
+   URL as local-only; Settings warns when that URL is off-machine.
 
 ## Patterns to follow
 
@@ -225,11 +238,18 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
 - **Migrations are append-only.** Never edit a `MIGRATIONS` entry once it
   might have run anywhere (including your own dev/test databases) — add a new
   numbered one. Current head: see `src/main/db/migrations.ts`. `tracks`,
-  `speakers`, `voice_profiles`, `chunk_embeddings`, `screenshots` remain from
-  before this app was stripped down and are still unreferenced by anything in
-  `src/`; `utterances`/`words` (also from that era) are back in active use —
-  see `db/transcript.ts` — with `speaker_id`/`track_id` left `NULL` since
-  there's no diarization or multi-track recording to point them at.
+  `tracks`, `voice_profiles`, and `screenshots` remain from the older app and
+  are currently unused. `utterances`, `words`, `speakers`, and
+  `chunk_embeddings` are active. `speaker_id` is populated by the sherpa-onnx
+  diarization pipeline (`diarize.ts`, `speaker-jobs.ts`, `merge.ts`);
+  `track_id` stays NULL because recording uses one mixed WAV. Migration 15
+  adds `transcript_revisions` so late embedding results cannot replace a
+  newer transcript index.
+- **Background native jobs share one inference slot.** `job-resources.ts`
+  gates the existing transcription and diarization queues, holds new jobs
+  while capture is active, and reduces new process thread counts during
+  recording. `db/diagnostics.ts` exposes aggregate status counts only;
+  `services/diagnostics.ts` builds a report without paths or content.
 - **`db/` does the SQL, `services/` does everything else.** A service that
   needs a row should call into `db/`, not `getDb()` directly.
 - **All audio the app touches is 16-bit PCM WAV** — never assume otherwise
@@ -237,7 +257,9 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
   own sample rate; an imported file is normalized to 48 kHz mono; the copy
   handed to an ASR engine is a separate 16 kHz resample
   (`services/ffmpeg.ts`'s `resampleForAsr`) — never conflate this with
-  `TARGET_SAMPLE_RATE`, which is this app's own 48 kHz format.
+  `TARGET_SAMPLE_RATE`, which is this app's own 48 kHz format. New live takes
+  reserve a `ds64` header slot and switch from RIFF to RF64 after 4 GiB.
+  `wav.ts` reads both; startup repair can finish either header after a crash.
 - **`shared/` must stay Electron-free** — it's compiled into the renderer too.
 - **Spawn-per-call sidecars stay fine as long as they're run-to-completion.**
   ffmpeg, whisper-cli and parakeet-cli are all this: one process per
@@ -247,13 +269,15 @@ scripts/          fetch-sidecars.mjs, smoke.mjs (CDP e2e), make-icon.mjs
   keep it running (see git history / README for how that pattern looked
   before it was removed).
 
-## Testing (no framework — do this instead)
+## Testing
 
-1. `npm run typecheck` — catches most wiring mistakes given the compile-time
+1. `npm run test:safety` — focused Node tests for recording, storage, model
+   integrity, sidecar metadata, and retrieval invariants.
+2. `npm run typecheck` — catches most wiring mistakes given the compile-time
    guarantees above.
-2. `npm run build && npm run smoke` — the closest thing to an e2e suite;
+3. `npm run build && npm run smoke` — the closest thing to an e2e suite;
    extend `scripts/smoke.mjs` for new IPC-reachable behavior.
-3. **Ad-hoc manual verification via CDP** (what this session used to verify
+4. **Ad-hoc manual verification via CDP** (what this session used to verify
    the mixed-recording rewrite without a human at the keyboard):
 
    ```bash

@@ -1,0 +1,154 @@
+{
+  "createdAt": "2026-12-10T04:00:31.710Z",
+  "corpus": "LibriSpeech test-clean (CC BY 4.0)",
+  "platform": "win32",
+  "osRelease": "10.0.26200",
+  "cpu": "AMD Ryzen 7 5800U with Radeon Graphics         ",
+  "totalMemoryBytes": 16487870464,
+  "threads": 8,
+  "exe": "whisper-cli.exe",
+  "exeSha256": "41a586cac5863ebfc198cdc8ffb1642795543c1a4506c6be974e55adf301dccb",
+  "model": "ggml-tiny.en.bin",
+  "modelSha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+  "note": "First process is not a guaranteed cold OS cache. Peak RSS, VRAM, and word timestamps are not measured.",
+  "fixtures": [
+    {
+      "id": "6930-75918-0000",
+      "wavSha256": "8c2aad3bc3b6ee1188e0858571644cc4e6b97c6d127996857a4b2708b38d5b2a",
+      "durationMs": 3505,
+      "reference": "CONCORD RETURNED TO ITS PLACE AMIDST THE TENTS",
+      "runs": [
+        {
+          "run": 1,
+          "wallMs": 632,
+          "rtf": 0.1803138373751783,
+          "gpuDetected": true,
+          "hypothesis": "Concorde returned to its place amidst the tents.",
+          "referenceWords": 8,
+          "wordErrors": 1,
+          "wer": 0.125,
+          "timestampOrderValid": true,
+          "modelLoadMs": 185.52
+        },
+        {
+          "run": 2,
+          "wallMs": 612,
+          "rtf": 0.1746077032810271,
+          "gpuDetected": true,
+          "hypothesis": "Concorde returned to its place amidst the tents.",
+          "referenceWords": 8,
+          "wordErrors": 1,
+          "wer": 0.125,
+          "timestampOrderValid": true,
+          "modelLoadMs": 173.17
+        },
+        {
+          "run": 3,
+          "wallMs": 592,
+          "rtf": 0.1689015691868759,
+          "gpuDetected": true,
+          "hypothesis": "Concorde returned to its place amidst the tents.",
+          "referenceWords": 8,
+          "wordErrors": 1,
+          "wer": 0.125,
+          "timestampOrderValid": true,
+          "modelLoadMs": 165.74
+        }
+      ],
+      "medianWallMs": 612,
+      "medianRtf": 0.1746077032810271
+    },
+    {
+      "id": "6930-75918-0001",
+      "wavSha256": "f7d84b68a629c5ba440dc89232b5b1300dfee7874423771510f477e9fd466bd9",
+      "durationMs": 14225,
+      "reference": "THE ENGLISH FORWARDED TO THE FRENCH BASKETS OF FLOWERS OF WHICH THEY HAD MADE A PLENTIFUL PROVISION TO GREET THE ARRIVAL OF THE YOUNG PRINCESS THE FRENCH IN RETURN INVITED THE ENGLISH TO A SUPPER WHICH WAS TO BE GIVEN THE NEXT DAY",
+      "runs": [
+        {
+          "run": 1,
+          "wallMs": 822,
+          "rtf": 0.05778558875219684,
+          "gpuDetected": true,
+          "hypothesis": "The English voted to the French baskets of flowers, of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next day.",
+          "referenceWords": 43,
+          "wordErrors": 1,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 166.54
+        },
+        {
+          "run": 2,
+          "wallMs": 932,
+          "rtf": 0.06551845342706503,
+          "gpuDetected": true,
+          "hypothesis": "The English voted to the French baskets of flowers, of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next day.",
+          "referenceWords": 43,
+          "wordErrors": 1,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 170.22
+        },
+        {
+          "run": 3,
+          "wallMs": 800,
+          "rtf": 0.056239015817223195,
+          "gpuDetected": true,
+          "hypothesis": "The English voted to the French baskets of flowers, of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next day.",
+          "referenceWords": 43,
+          "wordErrors": 1,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 168.81
+        }
+      ],
+      "medianWallMs": 822,
+      "medianRtf": 0.05778558875219684
+    },
+    {
+      "id": "6930-75918-0002",
+      "wavSha256": "451f153e1ff4587db1d1c9ec921fd60f51760faa560f8140bfc56211934a0096",
+      "durationMs": 5025,
+      "reference": "CONGRATULATIONS WERE POURED IN UPON THE PRINCESS EVERYWHERE DURING HER JOURNEY",
+      "runs": [
+        {
+          "run": 1,
+          "wallMs": 590,
+          "rtf": 0.11741293532338308,
+          "gpuDetected": true,
+          "hypothesis": "Congratulations, we're poured in upon the princess everywhere during her journey.",
+          "referenceWords": 11,
+          "wordErrors": 1,
+          "wer": 0.09090909090909091,
+          "timestampOrderValid": true,
+          "modelLoadMs": 166.76
+        },
+        {
+          "run": 2,
+          "wallMs": 595,
+          "rtf": 0.11840796019900497,
+          "gpuDetected": true,
+          "hypothesis": "Congratulations, we're poured in upon the princess everywhere during her journey.",
+          "referenceWords": 11,
+          "wordErrors": 1,
+          "wer": 0.09090909090909091,
+          "timestampOrderValid": true,
+          "modelLoadMs": 169.11
+        },
+        {
+          "run": 3,
+          "wallMs": 598,
+          "rtf": 0.1190049751243781,
+          "gpuDetected": true,
+          "hypothesis": "Congratulations, we're poured in upon the princess everywhere during her journey.",
+          "referenceWords": 11,
+          "wordErrors": 1,
+          "wer": 0.09090909090909091,
+          "timestampOrderValid": true,
+          "modelLoadMs": 173.92
+        }
+      ],
+      "medianWallMs": 595,
+      "medianRtf": 0.11840796019900497
+    }
+  ]
+}

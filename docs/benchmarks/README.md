@@ -1,0 +1,5 @@
+# Local ASR benchmark
+
+Run `node scripts/benchmark-asr.mjs --model <GGML file> --fixture <16 kHz mono WAV> --fixture <another WAV> --out <report.json> --threads 4`. The command runs each fixture three times through the bundled Whisper CLI, hashes model and fixture bytes, and writes wall time, real time factor and median to JSON. Use the same fixtures and thread count for a candidate backend. The first run is a fresh process, but may still benefit from the OS file cache.
+
+`cpu-baseline.json` is a 2026-12-09 Windows CPU/BLAS baseline with a pinned tiny English model and synthetic tones of 5 seconds, 10 minutes and 35 minutes. The long tone produced likely hallucinated segments and its real time factor differs sharply from the 10 minute tone. **This is a harness smoke baseline, not evidence that a GPU backend, adaptive chunking, or a persistent worker would help real speech.** Peak child RSS, VRAM, WER, DER and timestamp error were not measured. Do not change the default backend or chunking from these numbers.

@@ -240,7 +240,7 @@ export default function Trim(): React.JSX.Element {
         </div>
       </header>
 
-      {recording.error && <div className="banner banner--error">{recording.error}</div>}
+      {recording.error && <div className={`banner banner--${recording.status === 'ready' ? 'warning' : 'error'}`}>{recording.error}</div>}
       {actionError && <div className="banner banner--error">{actionError}</div>}
 
       {playbackSrc && (

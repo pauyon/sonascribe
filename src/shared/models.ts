@@ -44,8 +44,10 @@ export interface ModelSpec {
   repo: string
   /** File within that repository, and the name used on disk. */
   file: string
-  /** Approximate on-disk size. Used for the picker and a post-download check. */
+  /** Exact pinned file size, used for both display and integrity verification. */
   sizeBytes: number
+  /** SHA-256 from the pinned Hugging Face LFS metadata. */
+  sha256: string
   /** 1 (slowest) to 5 (fastest) — relative, for the picker only. */
   speed: number
   /** 1 (roughest) to 5 (best) — relative, for the picker only. */
@@ -56,6 +58,8 @@ export interface ModelSpec {
 
 const WHISPER_REPO = 'ggerganov/whisper.cpp'
 const PARAKEET_REPO = 'ggml-org/parakeet-GGUF'
+const WHISPER_REVISION = '5359861c739e955e79d9a303bcbc70fb988958b1'
+const PARAKEET_REVISION = '35156454d1a39de06863303dd209fd2bed6ee079'
 
 export const MODELS: ModelSpec[] = [
   {
@@ -65,6 +69,7 @@ export const MODELS: ModelSpec[] = [
     repo: WHISPER_REPO,
     file: 'ggml-tiny.en.bin',
     sizeBytes: 77_704_715,
+    sha256: '921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f',
     speed: 5,
     accuracy: 1,
     languages: 'english',
@@ -76,7 +81,8 @@ export const MODELS: ModelSpec[] = [
     engine: 'whisper',
     repo: WHISPER_REPO,
     file: 'ggml-base.en.bin',
-    sizeBytes: 147_951_465,
+    sizeBytes: 147_964_211,
+    sha256: 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002',
     speed: 4,
     accuracy: 2,
     languages: 'english',
@@ -88,7 +94,8 @@ export const MODELS: ModelSpec[] = [
     engine: 'whisper',
     repo: WHISPER_REPO,
     file: 'ggml-small.en.bin',
-    sizeBytes: 487_601_967,
+    sizeBytes: 487_614_201,
+    sha256: 'c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d',
     speed: 3,
     accuracy: 3,
     languages: 'english',
@@ -101,6 +108,7 @@ export const MODELS: ModelSpec[] = [
     repo: WHISPER_REPO,
     file: 'ggml-large-v3-turbo-q5_0.bin',
     sizeBytes: 574_041_195,
+    sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
     speed: 2,
     accuracy: 4,
     languages: 'multilingual',
@@ -113,6 +121,7 @@ export const MODELS: ModelSpec[] = [
     repo: WHISPER_REPO,
     file: 'ggml-large-v3-turbo.bin',
     sizeBytes: 1_624_555_275,
+    sha256: '1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69',
     speed: 2,
     accuracy: 5,
     languages: 'multilingual',
@@ -125,6 +134,7 @@ export const MODELS: ModelSpec[] = [
     repo: PARAKEET_REPO,
     file: 'ggml-parakeet-tdt-0.6b-v3-q4_0.bin',
     sizeBytes: 355_615_679,
+    sha256: 'aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e',
     speed: 5,
     accuracy: 4,
     languages: 'multilingual',
@@ -136,7 +146,8 @@ export const MODELS: ModelSpec[] = [
     engine: 'parakeet',
     repo: PARAKEET_REPO,
     file: 'ggml-parakeet-tdt-0.6b-v3-q8_0.bin',
-    sizeBytes: 669_000_000,
+    sizeBytes: 668_757_119,
+    sha256: '4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e',
     speed: 4,
     accuracy: 5,
     languages: 'multilingual',
@@ -167,7 +178,8 @@ export function findEngine(id: AsrEngine): EngineSpec {
 }
 
 export function modelDownloadUrl(spec: ModelSpec): string {
-  return `https://huggingface.co/${spec.repo}/resolve/main/${spec.file}?download=true`
+  const revision = spec.engine === 'whisper' ? WHISPER_REVISION : PARAKEET_REVISION
+  return `https://huggingface.co/${spec.repo}/resolve/${revision}/${spec.file}?download=true`
 }
 
 /** Runtime state of a model on this machine. */

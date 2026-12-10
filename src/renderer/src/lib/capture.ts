@@ -241,13 +241,14 @@ export interface CaptureSession {
 export async function startCapture(
   sources: Array<{ kind: CaptureSourceKind; stream: MediaStream }>,
   onLevel: (kind: CaptureSourceKind, samples: Int16Array, peak: number) => void,
-  onBlock: (samples: Int16Array, peak: number) => void,
-  sampleRate?: number
+  onBlock: (samples: Int16Array, peak: number) => void | Promise<void>,
+  sampleRate?: number,
+  onFailure?: (message: string) => void
 ): Promise<CaptureSession> {
   const context = sampleRate ? new AudioContext({ sampleRate }) : new AudioContext()
   await context.audioWorklet.addModule('recorder-worklet.js')
 
-  function makeNode(): AudioWorkletNode {
+  function makeNode(mode: 'capture' | 'monitor'): AudioWorkletNode {
     return new AudioWorkletNode(context, 'recorder-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 0,
@@ -255,13 +256,41 @@ export async function startCapture(
       // Mix any multichannel source down to mono rather than silently taking
       // only the left channel.
       channelCountMode: 'explicit',
-      channelInterpretation: 'speakers'
+      channelInterpretation: 'speakers',
+      processorOptions: { mode }
     })
   }
 
-  const combined = makeNode()
-  combined.port.onmessage = (event: MessageEvent<{ samples: Int16Array; peak: number }>) => {
-    onBlock(event.data.samples, event.data.peak)
+  const combined = makeNode('capture')
+  const pending = new Set<Promise<void>>()
+  let acknowledgeStop: (() => void) | null = null
+  let stopPromise: Promise<void> | null = null
+  type WorkletMessage =
+    | { type: 'block'; samples: Int16Array; peak: number }
+    | { type: 'overflow' }
+    | { type: 'stopped' }
+  combined.port.onmessage = (event: MessageEvent<WorkletMessage>) => {
+    if (event.data.type === 'stopped') {
+      acknowledgeStop?.()
+      return
+    }
+    if (event.data.type === 'overflow') {
+      onFailure?.('Audio capture buffer overflowed. Saving the partial recording.')
+      return
+    }
+    const { samples, peak } = event.data
+    const delivery = Promise.resolve().then(() => onBlock(samples, peak))
+    pending.add(delivery)
+    void delivery.catch((err: unknown) => {
+      onFailure?.(err instanceof Error ? err.message : 'Audio delivery failed.')
+    }).finally(() => {
+      pending.delete(delivery)
+      try {
+        combined.port.postMessage({ type: 'credit' })
+      } catch {
+        // The context may already have closed after a bounded stop timeout.
+      }
+    })
   }
 
   const detachers = new Map<CaptureSourceKind, () => void>()
@@ -270,9 +299,11 @@ export async function startCapture(
     const source = context.createMediaStreamSource(stream)
     source.connect(combined)
 
-    const monitor = makeNode()
-    monitor.port.onmessage = (event: MessageEvent<{ samples: Int16Array; peak: number }>) => {
+    const monitor = makeNode('monitor')
+    monitor.port.onmessage = (event: MessageEvent<WorkletMessage>) => {
+      if (event.data.type !== 'block') return
       onLevel(kind, event.data.samples, event.data.peak)
+      monitor.port.postMessage({ type: 'credit' })
     }
     source.connect(monitor)
 
@@ -294,11 +325,31 @@ export async function startCapture(
       detachers.get(kind)?.()
       attachSource(kind, stream)
     },
-    stop: async () => {
-      combined.port.onmessage = null
-      combined.disconnect()
-      for (const detach of detachers.values()) detach()
-      await context.close()
+    stop: () => {
+      if (stopPromise) return stopPromise
+      stopPromise = (async () => {
+        try {
+          const acknowledged = await new Promise<boolean>((resolve) => {
+            const timer = setTimeout(() => resolve(false), 1500)
+            acknowledgeStop = () => {
+              clearTimeout(timer)
+              resolve(true)
+            }
+            combined.port.postMessage({ type: 'stop' })
+          })
+          if (!acknowledged) onFailure?.('Audio flush timed out; the partial recording was saved.')
+          await Promise.race([
+            Promise.allSettled([...pending]),
+            new Promise((resolve) => setTimeout(resolve, 1500))
+          ])
+        } finally {
+          combined.port.onmessage = null
+          combined.disconnect()
+          for (const detach of detachers.values()) detach()
+          await context.close()
+        }
+      })()
+      return stopPromise
     }
   }
 }

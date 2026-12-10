@@ -1,0 +1,62 @@
+{
+  "createdAt": "2026-12-10T04:10:38.429Z",
+  "corpus": "LibriSpeech test-clean (CC BY 4.0)",
+  "platform": "win32",
+  "osRelease": "10.0.26200",
+  "cpu": "AMD Ryzen 7 5800U with Radeon Graphics         ",
+  "totalMemoryBytes": 16487870464,
+  "threads": 8,
+  "exe": "whisper-cli.exe",
+  "exeSha256": "b6b27a4b7ce9543382344ba273ea82bac35f821ca4317cf16710e16b26791e0f",
+  "model": "ggml-tiny.en.bin",
+  "modelSha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+  "note": "First process is not a guaranteed cold OS cache. Peak RSS, VRAM, and word timestamps are not measured.",
+  "fixtures": [
+    {
+      "id": "repeat-0001",
+      "wavSha256": "770215018fde3da7101cab8aabe089560faf96a2c72080733c534ad095f3ea05",
+      "durationMs": 44675,
+      "reference": "THE ENGLISH FORWARDED TO THE FRENCH BASKETS OF FLOWERS OF WHICH THEY HAD MADE A PLENTIFUL PROVISION TO GREET THE ARRIVAL OF THE YOUNG PRINCESS THE FRENCH IN RETURN INVITED THE ENGLISH TO A SUPPER WHICH WAS TO BE GIVEN THE NEXT DAY THE ENGLISH FORWARDED TO THE FRENCH BASKETS OF FLOWERS OF WHICH THEY HAD MADE A PLENTIFUL PROVISION TO GREET THE ARRIVAL OF THE YOUNG PRINCESS THE FRENCH IN RETURN INVITED THE ENGLISH TO A SUPPER WHICH WAS TO BE GIVEN THE NEXT DAY THE ENGLISH FORWARDED TO THE FRENCH BASKETS OF FLOWERS OF WHICH THEY HAD MADE A PLENTIFUL PROVISION TO GREET THE ARRIVAL OF THE YOUNG PRINCESS THE FRENCH IN RETURN INVITED THE ENGLISH TO A SUPPER WHICH WAS TO BE GIVEN THE NEXT DAY",
+      "runs": [
+        {
+          "run": 1,
+          "wallMs": 2153,
+          "rtf": 0.048192501398992726,
+          "gpuDetected": false,
+          "hypothesis": "The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.",
+          "referenceWords": 129,
+          "wordErrors": 3,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 96.37
+        },
+        {
+          "run": 2,
+          "wallMs": 2147,
+          "rtf": 0.04805819809736989,
+          "gpuDetected": false,
+          "hypothesis": "The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.",
+          "referenceWords": 129,
+          "wordErrors": 3,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 96.45
+        },
+        {
+          "run": 3,
+          "wallMs": 2182,
+          "rtf": 0.048841634023503076,
+          "gpuDetected": false,
+          "hypothesis": "The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.  The English voted to the French baskets of flowers of which they had made a plentiful  provision to greet the arrival of the young princess.  The French in return invited the English to a supper, which was to be given the next  day.",
+          "referenceWords": 129,
+          "wordErrors": 3,
+          "wer": 0.023255813953488372,
+          "timestampOrderValid": true,
+          "modelLoadMs": 95.15
+        }
+      ],
+      "medianWallMs": 2153,
+      "medianRtf": 0.048192501398992726
+    }
+  ]
+}
