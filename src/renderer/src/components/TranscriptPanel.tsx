@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Marker, Speaker, TranscriptWord, Utterance } from '@shared/types'
 import { formatDuration } from '../lib/format'
 import Select from './Select'
@@ -92,6 +92,19 @@ function paragraphize(words: TranscriptWord[]): TranscriptWord[][] {
   }
   if (current.length > 0) paragraphs.push(current)
   return paragraphs
+}
+
+/** One Tab stop per paragraph; arrow keys reach each word without a huge Tab sequence. */
+function onWordKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const words = Array.from(event.currentTarget.closest('.utterance__text')?.querySelectorAll<HTMLButtonElement>('button.word') ?? [])
+  const index = words.indexOf(event.currentTarget)
+  if (index < 0 || words.length === 0) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0
+    : event.key === 'End' ? words.length - 1
+      : Math.max(0, Math.min(words.length - 1, index + (event.key === 'ArrowRight' ? 1 : -1)))
+  words[next].focus()
 }
 
 /**
@@ -286,14 +299,22 @@ export default function TranscriptPanel({
                 <p className="utterance__split-hint">Click the word where the new line should start.</p>
                 <p className="utterance__text">
                   {u.words.map((word, i) => (
-                    <span
-                      key={i}
-                      className={i === 0 ? 'word word--split-disabled' : 'word word--split-target'}
-                      onClick={() => i > 0 && splitAt(u, i)}
-                      title={i === 0 ? undefined : `Split before "${word.text}"`}
-                    >
-                      {word.text}{' '}
-                    </span>
+                    <Fragment key={i}>
+                      {i === 0 ? (
+                        <span className="word word--split-disabled">{word.text}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="word word--split-target"
+                          tabIndex={i === 1 ? 0 : -1}
+                          onKeyDown={onWordKeyDown}
+                          onClick={() => splitAt(u, i)}
+                          aria-label={`Split before ${word.text}`}
+                        >
+                          {word.text}
+                        </button>
+                      )}{' '}
+                    </Fragment>
                   ))}
                 </p>
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => setSplittingId(null)}>
@@ -303,6 +324,7 @@ export default function TranscriptPanel({
             ) : editingId === u.id ? (
               <textarea
                 className="utterance__input"
+                aria-label={`Edit transcript line at ${formatDuration(u.startMs)}`}
                 value={draft}
                 autoFocus
                 rows={1}
@@ -346,14 +368,18 @@ export default function TranscriptPanel({
                     const spoken = currentMs >= word.startMs
                     const now = spoken && currentMs < word.endMs
                     return (
-                      <span
-                        key={i}
-                        className={now ? 'word word--now' : spoken ? 'word word--said' : 'word'}
-                        onClick={() => onSeek(word.startMs)}
-                        title={formatDuration(word.startMs)}
-                      >
-                        {highlightQuery ? highlightText(word.text, highlightQuery) : word.text}{' '}
-                      </span>
+                      <Fragment key={i}>
+                        <button
+                          type="button"
+                          className={now ? 'word word--now' : spoken ? 'word word--said' : 'word'}
+                          tabIndex={i === 0 ? 0 : -1}
+                          onKeyDown={onWordKeyDown}
+                          onClick={() => onSeek(word.startMs)}
+                          aria-label={`Seek to ${formatDuration(word.startMs)} at ${word.text}`}
+                        >
+                          {highlightQuery ? highlightText(word.text, highlightQuery) : word.text}
+                        </button>{' '}
+                      </Fragment>
                     )
                   })}
                 </p>

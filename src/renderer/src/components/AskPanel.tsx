@@ -75,6 +75,7 @@ export default function AskPanel({
       >
         <input
           type="text"
+          aria-label={recordingId ? 'Question about this recording' : 'Question about your recordings'}
           className="input ask__input"
           value={question}
           autoFocus

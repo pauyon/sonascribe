@@ -43,6 +43,8 @@ export default function OverflowMenu({
   const [listFlip, setListFlip] = useState(false)
   const [submenuFlip, setSubmenuFlip] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const closeSubmenuTimer = useRef<number | null>(null)
 
   // Which side the list is actually rendering toward, after any flip below —
@@ -55,6 +57,7 @@ export default function OverflowMenu({
   // the trigger itself sits near an edge (e.g. a chip right after the
   // sidebar, or a page's top-right "⋯" button).
   function measureList(el: HTMLDivElement | null): void {
+    listRef.current = el
     if (!el) return
     const rect = el.getBoundingClientRect()
     setListFlip(align === 'start' ? rect.right > window.innerWidth : rect.left < 0)
@@ -69,13 +72,17 @@ export default function OverflowMenu({
     setSubmenuFlip(listExtendsLeft ? rect.left < 0 : rect.right > window.innerWidth)
   }
 
-  useClickOutside(rootRef, () => setOpen(false), { active: open, escape: true })
+  useClickOutside(rootRef, () => setOpen(false), { active: open })
 
   useEffect(() => {
     if (!open) {
       setOpenSubmenu(null)
       setListFlip(false)
     }
+  }, [open])
+
+  useEffect(() => {
+    if (open) listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
   }, [open])
 
   function openSub(key: string): void {
@@ -93,11 +100,53 @@ export default function OverflowMenu({
     }, SUBMENU_CLOSE_DELAY_MS)
   }
 
+  function onMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    const focused = event.target instanceof HTMLButtonElement ? event.target : null
+    if (!focused) return
+    if (focused === triggerRef.current) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setOpen(true)
+      }
+      return
+    }
+    const menu = focused.closest<HTMLElement>('[role="menu"]')
+    if (!menu) return
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
+      .filter((item) => item.closest('[role="menu"]') === menu)
+    const index = items.indexOf(focused)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      if (items.length === 0) return
+      const next = event.key === 'Home' ? 0
+        : event.key === 'End' ? items.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+      items[next].focus()
+    } else if (event.key === 'ArrowRight' && focused.dataset.submenuKey) {
+      event.preventDefault()
+      openSub(focused.dataset.submenuKey)
+      requestAnimationFrame(() => focused.parentElement?.querySelector<HTMLButtonElement>(
+        '.overflow-menu__submenu [role="menuitem"]:not(:disabled)'
+      )?.focus())
+    } else if ((event.key === 'ArrowLeft' || event.key === 'Escape') && menu.classList.contains('overflow-menu__submenu')) {
+      event.preventDefault()
+      setOpenSubmenu(null)
+      menu.parentElement?.querySelector<HTMLButtonElement>(':scope > button[role="menuitem"]')?.focus()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
+    } else if (event.key === 'Tab') {
+      setOpen(false)
+    }
+  }
+
   const nonEmptyGroups = groups.filter((g) => g.length > 0)
 
   return (
-    <div ref={rootRef} className="overflow-menu">
+    <div ref={rootRef} className="overflow-menu" onKeyDown={onMenuKeyDown}>
       <button
+        ref={triggerRef}
         type="button"
         className="overflow-menu__trigger"
         aria-label={ariaLabel}
@@ -128,6 +177,8 @@ export default function OverflowMenu({
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
+                      data-submenu-key={item.children ? key : undefined}
                       aria-haspopup={item.children ? 'menu' : undefined}
                       aria-expanded={item.children ? openSubmenu === key : undefined}
                       className={item.danger ? 'menu__danger' : undefined}
@@ -139,6 +190,7 @@ export default function OverflowMenu({
                           return
                         }
                         setOpen(false)
+                        triggerRef.current?.focus()
                         item.onClick?.()
                       }}
                     >
@@ -159,11 +211,13 @@ export default function OverflowMenu({
                             key={sub.label}
                             type="button"
                             role="menuitem"
+                            tabIndex={-1}
                             className={sub.danger ? 'menu__danger' : undefined}
                             disabled={sub.disabled}
                             onClick={() => {
                               setOpen(false)
                               setOpenSubmenu(null)
+                              triggerRef.current?.focus()
                               sub.onClick?.()
                             }}
                           >

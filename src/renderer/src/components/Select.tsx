@@ -71,6 +71,7 @@ export default function Select({
   useLayoutEffect(() => {
     if (!open || !listRef.current || !triggerRef.current) return
     const list = listRef.current
+    list.focus()
     list.classList.remove('select__list--above')
     const trigger = triggerRef.current.getBoundingClientRect()
     const spaceBelow = window.innerHeight - trigger.bottom
@@ -130,6 +131,7 @@ export default function Select({
         if (open) {
           e.preventDefault()
           setOpen(false)
+          triggerRef.current?.focus()
         }
         break
       case 'Tab':
@@ -183,6 +185,7 @@ export default function Select({
               type="button"
               id={`${listId}-${i}`}
               role="option"
+              tabIndex={-1}
               aria-selected={option.value === value}
               data-active={i === activeIndex || undefined}
               className="select__option"

@@ -729,7 +729,7 @@ body {
 .banner--error {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .banner--warning {
@@ -948,7 +948,7 @@ body {
   font-size: var(--fs-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -1737,8 +1737,8 @@ body {
 }
 
 .help-tip__icon {
-  width: 15px;
-  height: 15px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   background: var(--bg-hover);
@@ -1759,10 +1759,11 @@ body {
    floating-panel look, not a one-off. */
 .help-tip__bubble {
   position: absolute;
-  left: 0;
+  right: 0;
   top: calc(100% + 6px);
   z-index: 25;
   width: 260px;
+  max-width: calc(100vw - 24px);
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1802,6 +1803,10 @@ body {
 .utterance--active {
   border-left-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.utterance--active .utterance__time {
+  color: var(--text);
 }
 
 .utterance__time {
@@ -3723,7 +3728,7 @@ button.settings-card__row--link:hover {
 }
 
 .sidebar__version {
-  opacity: 0.6;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4496,6 +4501,14 @@ label.toolbar__toggle {
    playhead. The current word is marked by a background as well as weight, so it
    is findable without depending on colour. */
 .word {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
   cursor: pointer;
   border-radius: var(--r-xs);
   transition: background 90ms ease, color 90ms ease;

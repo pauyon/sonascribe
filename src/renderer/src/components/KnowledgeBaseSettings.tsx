@@ -125,8 +125,9 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
         </div>
 
         <div className="settings-card__row">
-          <span className="kb-field-label">Server URL</span>
+          <label className="kb-field-label" htmlFor="kb-server-url">Server URL</label>
           <input
+            id="kb-server-url"
             type="text"
             className="input settings-card__row-input"
             value={serverUrl}

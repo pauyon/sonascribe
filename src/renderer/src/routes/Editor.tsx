@@ -496,6 +496,7 @@ export default function Editor(): React.JSX.Element {
               <Icon name="search" className="search-bar__icon" />
               <input
                 type="text"
+                aria-label="Search transcript"
                 className="input search-bar__input"
                 value={searchQuery}
                 autoFocus
