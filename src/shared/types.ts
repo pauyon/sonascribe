@@ -51,6 +51,10 @@ export type SpeakerSplitting = 'merge' | 'balanced' | 'split'
  * Both are optional and `numSpeakers` wins where both are given: a count is
  * strictly better information than a distance threshold, and the diarizer
  * treats the two as mutually exclusive flags anyway.
+ *
+ * Supplied per call and not stored anywhere — see README's "Speaker detection
+ * takes its options per run" for why, and for the two changes that would make
+ * storing them necessary.
  */
 export interface SpeakerDetectOptions {
   /**

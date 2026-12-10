@@ -271,6 +271,32 @@ only at sentence ends) without touching the stored row, so one five-minute
 monologue doesn't render as an unbroken wall of text under a single
 timestamp.
 
+**Speaker detection takes its options per run and remembers nothing.** How
+many people are on a recording is the one input the diarizer cannot work out
+and the user can, so `speakers:detect` accepts a count (or a
+`SpeakerSplitting` preset to lean on when the count is unknown) and the
+Editor's overflow menu offers both; omitting them runs the `balanced` preset,
+which is what the header button's one-click detection does. The count is an
+exact target rather than a ceiling — asking for more people than are talking
+splits one of them across the surplus clusters — so the menu names plain
+counts and nothing infers a count on the user's behalf.
+
+None of it is persisted, deliberately. A *global* "last used count" would be
+wrong by construction: a headcount belongs to a recording, not to the app, so
+detecting a two-person interview and then opening a five-person meeting would
+silently merge three people into one. Per-recording storage would be
+defensible as provenance, mirroring the `model_id`/`language` columns that
+already record what produced a transcript, but nothing yet reads it: startup
+repair marks an interrupted detection `failed` for the user to act on rather
+than re-queueing it (`db/repair-paths.ts`), and no other path re-runs
+detection on its own, so a column added today would be dead schema of exactly
+the kind `tracks`/`voice_profiles`/`screenshots` already are. Two changes
+would reverse this: a library-wide "re-detect everything" like the knowledge
+base's reindex, or re-detection triggered by transcript edits. Either makes
+the options an input the *app* supplies rather than the user, at which point
+they have to be stored per recording, and that is the time to add the column
+— together with the affordance that displays it.
+
 **The knowledge base talks to a user-installed Ollama, never a bundled
 model.** Every other model this app uses (Whisper, Parakeet) is fetched and
 managed by the app itself, to a resumable download in `<userData>/models/`.
