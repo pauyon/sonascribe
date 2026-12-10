@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { AskCitation, AskResult } from '@shared/ollama'
-import { api } from '../lib/api'
+import { api, useQuery } from '../lib/api'
 import { formatDuration } from '../lib/format'
 import { useCopyToClipboard } from '../lib/useCopyToClipboard'
 import Icon from './Icon'
@@ -30,6 +31,9 @@ export default function AskPanel({
   const [error, setError] = useState<string | null>(null)
   const activeRequest = useRef<string | null>(null)
   const { copyState, copy, reset } = useCopyToClipboard()
+  const { data: ollamaStatus, error: ollamaError } = useQuery('ollama:status')
+  const { data: ragSettings, error: settingsError } = useQuery('rag:getSettings')
+  const { data: indexStatus, error: indexError } = useQuery('rag:getIndexStatus')
   useEffect(() => () => {
     if (activeRequest.current) void api.invoke('ask:cancel', { requestId: activeRequest.current })
     activeRequest.current = null
@@ -62,6 +66,38 @@ export default function AskPanel({
   function jump(citation: AskCitation): void {
     if (citation.recordingId === recordingId && onSeek) onSeek(citation.startMs)
     else onNavigateToRecording?.(citation.recordingId, citation.startMs)
+  }
+
+  if (ollamaError || settingsError || indexError) {
+    return <div className="banner banner--error">Could not check Knowledge Base settings. {ollamaError ?? settingsError ?? indexError}</div>
+  }
+
+  if (!ollamaStatus || !ragSettings || !indexStatus) {
+    return <p className="recorder__fine" role="status">Checking knowledge base…</p>
+  }
+
+  const modelNames = new Set(ollamaStatus.models.map((model) => model.name))
+  const embeddingReady = ragSettings.embeddingModel && modelNames.has(ragSettings.embeddingModel)
+  const chatReady = ragSettings.chatModel && modelNames.has(ragSettings.chatModel)
+  const setupMessage = !ollamaStatus.running
+    ? 'Start Ollama, then return here to ask your recordings.'
+    : !embeddingReady || !chatReady
+      ? 'Choose an embedding model and a chat model in Settings.'
+      : indexStatus.chunkCount === 0
+        ? 'Transcribe a recording and build its knowledge base before asking.'
+        : null
+
+  if (setupMessage) {
+    return (
+      <div className="empty ask__setup">
+        <h2>Set up Ask</h2>
+        <p>{setupMessage}</p>
+        <div className="empty__actions">
+          <Link className="btn btn--primary" to="/settings">Knowledge Base settings</Link>
+          {indexStatus.chunkCount === 0 && <Link className="btn" to="/library">Go to Library</Link>}
+        </div>
+      </div>
+    )
   }
 
   return (

@@ -1034,6 +1034,8 @@ body {
 
 .trim__selection > span { margin-right: auto; }
 
+.ask__setup .btn { text-decoration: none; }
+
 .trim__toolbar-group {
   display: flex;
   align-items: center;
@@ -1183,13 +1185,11 @@ body {
   background: var(--accent-soft);
 }
 
-.model__radio {
-  flex-shrink: 0;
-  margin: 3px 0 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.model--selected .model__note,
+.model--selected .model__size,
+.model--selected .model__lang,
+.model--selected .rating__label {
+  color: var(--text);
 }
 
 .model__trash {
