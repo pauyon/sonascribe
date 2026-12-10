@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Speaker } from '@shared/types'
+import type { Speaker, SpeakerDetectOptions } from '@shared/types'
 import { api, useEvent, useQuery } from './api'
 
 /**
@@ -18,7 +18,8 @@ export function useSpeakers(
   loadError: string | null
   /** Fractional progress 0..1, or null while running with no known fraction, or null when nothing is running. */
   progress: number | null
-  detect: () => Promise<void>
+  /** Runs detection. With no options the `balanced` preset decides the count; pass `numSpeakers` when the user knows it, or `splitting` to lean one way. */
+  detect: (options?: SpeakerDetectOptions) => Promise<void>
   cancel: () => void
   detectError: string | null
   /** Adds a new, empty speaker — for detection undercounting (missed someone) rather than misattributing a line. */
@@ -54,11 +55,11 @@ export function useSpeakers(
     if (updated.speakerStatus === 'ready') refetch()
   })
 
-  async function detect(): Promise<void> {
+  async function detect(options: SpeakerDetectOptions = {}): Promise<void> {
     setDetectError(null)
     setLiveFraction(undefined)
     try {
-      await api.invoke('speakers:detect', { recordingId })
+      await api.invoke('speakers:detect', { recordingId, ...options })
     } catch (err) {
       setDetectError(err instanceof Error ? err.message : String(err))
     }

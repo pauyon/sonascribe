@@ -27,6 +27,16 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import IconButton from '../components/IconButton'
 import Icon from '../components/Icon'
 
+/**
+ * Headcounts offered in the detect submenu.
+ *
+ * Offered only as exact counts, because that is how the diarizer treats
+ * them. Two covers an interview, which is the common case; past six a
+ * personal recording is better served by letting the clusterer decide than
+ * by the user counting heads in a menu.
+ */
+const SPEAKER_COUNT_CHOICES = [2, 3, 4, 5, 6]
+
 /** A single recording: playback (respecting any cuts), rename, delete, reveal-in-folder. */
 export default function Editor(): React.JSX.Element {
   const { id = '' } = useParams<{ id: string }>()
@@ -259,16 +269,34 @@ export default function Editor(): React.JSX.Element {
       ...(recording.sourcePath && recording.transcriptStatus === 'ready'
         ? ([{ icon: 'transcribe', label: 'Re-transcribe', onClick: () => void transcript.start() }] satisfies OverflowMenuItem[])
         : []),
-      // First-time detection now lives in the always-visible header button
-      // (see .page__actions) — this stays for re-running it after the fact,
-      // once there's something to re-run.
-      ...(hasTranscript && hasSpeakers
+      // The header button (see .page__actions) runs a plain one-click
+      // detection; the choices live here, both for a first run and for
+      // re-running once a result has split or merged people wrongly. A
+      // headcount is information only the user has, and it overrides the
+      // thresholds entirely — but it is an exact target, not a ceiling, so
+      // the labels name a number rather than a limit: asking for more
+      // people than are present splits somebody in two.
+      ...(hasTranscript
         ? ([
             {
               icon: 'speakers',
-              label: 'Re-run Speaker Detection',
-              onClick: () => void speakers.detect(),
-              disabled: speakerBusy
+              label: hasSpeakers ? 'Re-run Speaker Detection' : 'Detect Speakers',
+              disabled: speakerBusy,
+              children: [
+                { label: 'Automatic', onClick: () => void speakers.detect() },
+                {
+                  label: 'Automatic, splitting more',
+                  onClick: () => void speakers.detect({ splitting: 'split' })
+                },
+                {
+                  label: 'Automatic, merging more',
+                  onClick: () => void speakers.detect({ splitting: 'merge' })
+                },
+                ...SPEAKER_COUNT_CHOICES.map((count) => ({
+                  label: `${count} speakers`,
+                  onClick: () => void speakers.detect({ numSpeakers: count })
+                }))
+              ]
             }
           ] satisfies OverflowMenuItem[])
         : [])
@@ -517,7 +545,7 @@ export default function Editor(): React.JSX.Element {
           />
         )}
 
-        {recording.error && <div className="banner banner--error">{recording.error}</div>}
+        {recording.error && <div className={`banner banner--${recording.status === 'ready' ? 'warning' : 'error'}`}>{recording.error}</div>}
         {actionError && <div className="banner banner--error">{actionError}</div>}
         {actionAsyncError && <div className="banner banner--error">{actionAsyncError}</div>}
         {transcript.startError && <div className="banner banner--error">{transcript.startError}</div>}

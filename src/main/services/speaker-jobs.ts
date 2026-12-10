@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import type { SpeakerDetectOptions } from '@shared/types'
 import { getRecording, setSpeakerStatus } from '../db/recordings'
 import { getAllWords, saveSpeakerMergedTranscript } from '../db/transcript'
 import { ensureSpeaker } from '../db/speakers'
@@ -26,6 +27,15 @@ import { createJobQueue } from './job-queue'
  */
 
 export class SpeakerJobError extends Error {}
+
+/**
+ * Upper bound on a user-supplied speaker count.
+ *
+ * The figure reaches a CLI flag as an exact target. An overestimate can split
+ * one person across multiple clusters. Anything past a couple of dozen
+ * voices on one personal recording is likely a typo.
+ */
+const MAX_SPEAKERS = 24
 
 function publishRecording(recordingId: string): void {
   const updated = getRecording(recordingId)
@@ -69,9 +79,25 @@ export function cancelSpeakerDetection(recordingId: string): boolean {
  * diarizer keeps assigning the same clusters, which it does for the same
  * audio and settings.
  */
-export function queueSpeakerDetection(recordingId: string): void {
+export function queueSpeakerDetection(
+  recordingId: string,
+  options: SpeakerDetectOptions = {}
+): void {
   if (jobQueue.isActive(recordingId)) {
     throw new SpeakerJobError('Speaker detection is already running for this recording')
+  }
+
+  // Both options arrive over IPC, so neither is trusted: a bogus preset name
+  // would index the preset table as undefined and a bad count would reach a
+  // CLI flag.
+  const { numSpeakers, splitting } = options
+  if (numSpeakers != null) {
+    if (!Number.isInteger(numSpeakers) || numSpeakers < 1 || numSpeakers > MAX_SPEAKERS) {
+      throw new SpeakerJobError(`Speaker count must be a whole number from 1 to ${MAX_SPEAKERS}`)
+    }
+  }
+  if (splitting != null && !Object.hasOwn(SPLITTING_PRESETS, splitting)) {
+    throw new SpeakerJobError(`Unknown splitting preset: ${splitting}`)
   }
 
   const recording = getRecording(recordingId)
@@ -113,10 +139,13 @@ export function queueSpeakerDetection(recordingId: string): void {
       await resampleForAsr(sourcePath, diarizeTempPath, controller.signal)
       if (controller.signal.aborted) return
 
-      const preset = SPLITTING_PRESETS.balanced
+      // A count, where the user gave one, makes the threshold irrelevant —
+      // diarize() passes one flag or the other, never both.
+      const preset = SPLITTING_PRESETS[splitting ?? 'balanced']
       const segments = await diarize({
         wavPath: diarizeTempPath,
         durationMs,
+        numSpeakers,
         threshold: preset.threshold,
         minDurationOn: minDurationOnFor(preset.minDurationOn, durationMs),
         onProgress: (fraction) => progress(recordingId, fraction),

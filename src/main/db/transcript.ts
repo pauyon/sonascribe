@@ -328,7 +328,7 @@ export function insertTranscriptFromBundle(
      VALUES (?, ?, ?, ?, ?, ?)`
   )
 
-  db.exec('BEGIN')
+  db.exec('SAVEPOINT bundle_transcript')
   try {
     for (const speaker of speakers) {
       insertSpeaker.run(speaker.id, recordingId, speaker.clusterId, speaker.displayName, speaker.color)
@@ -347,9 +347,10 @@ export function insertTranscriptFromBundle(
         insertWord.run(randomUUID(), utterance.id, word.startMs, word.endMs, word.text, word.probability)
       }
     }
-    db.exec('COMMIT')
+    db.exec('RELEASE bundle_transcript')
   } catch (err) {
-    db.exec('ROLLBACK')
+    db.exec('ROLLBACK TO bundle_transcript')
+    db.exec('RELEASE bundle_transcript')
     throw err
   }
 }

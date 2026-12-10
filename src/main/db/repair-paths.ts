@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
-import { open, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { getMediaRoot } from '../services/storage'
-import { readWavInfo } from '../services/wav'
+import { repairWavHeader as repairWavFileHeader } from '../services/wav-repair'
+import { RECORDING_ID } from '../services/media-ownership'
 import { getDb } from './index'
 
 /**
@@ -23,24 +23,18 @@ export function repairMediaPaths(): number {
   const root = getMediaRoot()
   let repaired = 0
 
-  /**
-   * Media lives at <mediaRoot>/<recordingId>/<file>, so the last two segments
-   * of a stale path are enough to relocate it.
-   */
-  const relocate = (stored: string | null): string | null => {
-    if (!stored || existsSync(stored)) return null
-    const candidate = join(root, basename(dirname(stored)), basename(stored))
-    return candidate !== stored && existsSync(candidate) ? candidate : null
-  }
-
   const recordings = db
     .prepare('SELECT id, source_path FROM recordings WHERE source_path IS NOT NULL')
     .all() as unknown as Array<{ id: string; source_path: string }>
   const updateRecording = db.prepare('UPDATE recordings SET source_path = ? WHERE id = ?')
   for (const recording of recordings) {
-    const fixed = relocate(recording.source_path)
-    if (fixed) {
-      updateRecording.run(fixed, recording.id)
+    // Prefer the file in this library's owned root even if a copied database
+    // still points at an existing original library. That is essential for a
+    // restore to another profile on the same computer.
+    if (!RECORDING_ID.test(recording.id) || basename(recording.source_path) !== 'recording.wav') continue
+    const candidate = join(root, recording.id, 'recording.wav')
+    if (resolve(candidate) !== resolve(recording.source_path) && existsSync(candidate)) {
+      updateRecording.run(candidate, recording.id)
       repaired++
     }
   }
@@ -62,25 +56,8 @@ export function repairMediaPaths(): number {
  * always intact, so `readWavInfo` is trustworthy for everything except the
  * size fields this function is here to fix.
  */
-async function repairWavHeader(path: string): Promise<number> {
-  const info = await readWavInfo(path)
-  const { size: fileSize } = await stat(path)
-  const realDataBytes = Math.max(0, fileSize - info.dataOffset)
-  const byteRate = info.sampleRate * info.channels * (info.bitsPerSample / 8)
-  const durationMs = byteRate > 0 ? Math.round((realDataBytes / byteRate) * 1000) : 0
-
-  const handle = await open(path, 'r+')
-  try {
-    const sizes = Buffer.alloc(4)
-    sizes.writeUInt32LE(fileSize - 8, 0)
-    await handle.write(sizes, 0, 4, 4)
-    sizes.writeUInt32LE(realDataBytes, 0)
-    await handle.write(sizes, 0, 4, info.dataOffset - 4)
-  } finally {
-    await handle.close()
-  }
-
-  return durationMs
+export async function repairWavHeader(path: string): Promise<number> {
+  return repairWavFileHeader(path)
 }
 
 /**

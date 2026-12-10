@@ -51,11 +51,23 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
   const error = pullError ?? actError
 
   const serverUrl = serverUrlDraft ?? settings?.serverUrl ?? ''
+  const remoteServer = (() => {
+    try {
+      return !['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl).hostname)
+    } catch { return false }
+  })()
 
   async function commitServerUrl(): Promise<void> {
     const trimmed = serverUrlDraft?.trim()
     setServerUrlDraft(null)
     if (!trimmed || trimmed === settings?.serverUrl) return
+    try {
+      const host = new URL(trimmed).hostname
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(host) &&
+          !window.confirm('This Ollama server is outside your computer. Search questions and transcript excerpts will be sent to it. Use this server?')) return
+    } catch {
+      // Main validates malformed URLs and reports an actionable error.
+    }
     await act(async () => {
       await api.invoke('rag:setSettings', { serverUrl: trimmed })
       refetchSettings()
@@ -125,6 +137,7 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
             }}
           />
         </div>
+        {remoteServer && <p className="settings-card__hint">This server is outside your computer. Search questions and transcript excerpts will be sent to it.</p>}
       </div>
 
       {status?.running && (

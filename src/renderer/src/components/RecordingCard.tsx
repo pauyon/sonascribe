@@ -138,7 +138,7 @@ export default function RecordingCard({
         </div>
       </div>
 
-      {recording.status === 'failed' && (
+      {(recording.status === 'failed' || recording.error) && (
         <p className="rec__note">{recording.error ?? 'Nothing was saved.'}</p>
       )}
       {/* A hint of what the recording is about, from its transcript — only

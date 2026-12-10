@@ -1,0 +1,56 @@
+{
+  "createdAt": "2026-12-10T04:02:18.123Z",
+  "engine": "whisper.cpp",
+  "model": {
+    "name": "ggml-tiny.en.bin",
+    "sha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+  },
+  "platform": "win32",
+  "osRelease": "10.0.26200",
+  "cpu": "AMD Ryzen 7 5800U with Radeon Graphics         ",
+  "cores": 16,
+  "totalMemoryBytes": 16487870464,
+  "freeMemoryBeforeReportBytes": 5257805824,
+  "threads": 8,
+  "backend": "GPU candidate (verified per run)",
+  "peakRssBytes": null,
+  "note": "Peak child RSS and quality/timestamp metrics were not measured. First process does not guarantee a cold OS file cache.",
+  "fixtures": [
+    {
+      "name": "long.wav",
+      "sha256": "5af7b916a957c1ab9bad33305639c1373b8082badbb61a2e771f3b95121a905d",
+      "durationMs": 2100000,
+      "runs": [
+        {
+          "run": 1,
+          "cache": "first process",
+          "wallMs": 26872,
+          "rtf": 0.012796190476190477,
+          "segmentCount": 88,
+          "gpuDetected": true,
+          "peakRssBytes": null
+        },
+        {
+          "run": 2,
+          "cache": "warm OS cache",
+          "wallMs": 27867,
+          "rtf": 0.01327,
+          "segmentCount": 88,
+          "gpuDetected": true,
+          "peakRssBytes": null
+        },
+        {
+          "run": 3,
+          "cache": "warm OS cache",
+          "wallMs": 27366,
+          "rtf": 0.013031428571428572,
+          "segmentCount": 88,
+          "gpuDetected": true,
+          "peakRssBytes": null
+        }
+      ],
+      "medianWallMs": 27366,
+      "medianRtf": 0.013031428571428572
+    }
+  ]
+}

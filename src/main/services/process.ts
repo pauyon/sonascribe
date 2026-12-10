@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { cpus } from 'node:os'
+import { isCaptureActive } from './job-resources'
 
 /**
  * Shared child-process plumbing for the sidecar-spawning services
@@ -22,7 +23,7 @@ import { cpus } from 'node:os'
  * run.
  */
 export function defaultThreads(): number {
-  return Math.max(1, Math.min(8, cpus().length - 2))
+  return Math.max(1, Math.min(isCaptureActive() ? 2 : 8, cpus().length - 2))
 }
 
 /** Thrown by a sidecar runner; carries the tail of the child's stderr. */

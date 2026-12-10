@@ -1,9 +1,15 @@
-import { existsSync, mkdirSync } from 'node:fs'
-import { cp, rename, rm } from 'node:fs/promises'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { defaultMediaPath, within } from '../paths'
-import { getMediaRoot as getConfiguredMediaRoot, setMediaRoot as setConfiguredMediaRoot } from '../db/settings'
+import {
+  getLibraryId,
+  getMediaRoot as getConfiguredMediaRoot,
+  getMediaRootLayout,
+  setMediaLocation
+} from '../db/settings'
 import { listRecordings, setRecordingSourcePath } from '../db/recordings'
+import { canAdoptLegacyRoot, ensureOwnedMediaRoot, mediaRootsOverlap, MEDIA_MARKER, MEDIA_SUBDIR, RECORDING_ID } from './media-ownership'
+import { moveVerifiedMediaDir } from './verified-media-move'
 
 /**
  * Where recordings' audio files live on disk, and how that location is
@@ -22,7 +28,14 @@ function ensure(dir: string): string {
 }
 
 export function getMediaRoot(): string {
-  return ensure(getConfiguredMediaRoot() ?? defaultMediaPath())
+  const configured = getConfiguredMediaRoot()
+  if (!configured) return ensureOwnedMediaRoot(defaultMediaPath(), getLibraryId(), true)
+  const layout = getMediaRootLayout()
+  if (!layout) return ensure(configured) // legacy layout, until startup migration completes
+  return ensureOwnedMediaRoot(
+    layout === 'owned' ? join(configured, MEDIA_SUBDIR) : configured,
+    getLibraryId()
+  )
 }
 
 export function isDefaultMediaRoot(): boolean {
@@ -31,15 +44,55 @@ export function isDefaultMediaRoot(): boolean {
 
 /** Per-recording media directory, holding its one audio file. */
 export function recordingMediaDir(recordingId: string): string {
-  return ensure(within(getMediaRoot(), recordingId))
+  if (!RECORDING_ID.test(recordingId)) throw new Error('Invalid recording ID for media storage')
+  const root = getMediaRoot()
+  const dir = ensure(within(root, recordingId))
+  if (lstatSync(dir).isSymbolicLink() || realpathSync(dir) !== join(realpathSync(root), recordingId)) {
+    throw new Error('Recording media directory escaped the owned root')
+  }
+  return dir
 }
 
 export class RelocateError extends Error {}
 
-function isNested(parent: string, child: string): boolean {
-  return child === parent || child.startsWith(parent + sep)
-}
+/** Upgrade the old direct-folder setting before path repair or a new recording. */
+export async function migrateConfiguredMediaRoot(): Promise<void> {
+  const configured = getConfiguredMediaRoot()
+  if (!configured) {
+    ensureOwnedMediaRoot(defaultMediaPath(), getLibraryId(), true)
+    return
+  }
+  if (getMediaRootLayout()) {
+    getMediaRoot() // validate the marker on every startup
+    return
+  }
+  const legacyRoot = resolve(configured)
+  const recordings = listRecordings()
+  const ids = new Set(recordings.map((recording) => recording.id))
+  if (existsSync(join(legacyRoot, MEDIA_MARKER))) {
+    ensureOwnedMediaRoot(legacyRoot, getLibraryId())
+    setMediaLocation(legacyRoot, 'adopted')
+    return
+  }
+  if (canAdoptLegacyRoot(legacyRoot, ids)) {
+    ensureOwnedMediaRoot(legacyRoot, getLibraryId(), true)
+    setMediaLocation(legacyRoot, 'adopted')
+    return
+  }
 
+  const ownedRoot = join(legacyRoot, MEDIA_SUBDIR)
+  ensureOwnedMediaRoot(ownedRoot, getLibraryId())
+  for (const recording of recordings) {
+    const oldDir = join(legacyRoot, recording.id)
+    const newDir = join(ownedRoot, recording.id)
+    if (existsSync(oldDir)) await moveVerifiedMediaDir(oldDir, newDir)
+    if (recording.sourcePath && relative(oldDir, recording.sourcePath) === 'recording.wav') {
+      const newPath = join(newDir, 'recording.wav')
+      if (existsSync(newPath)) setRecordingSourcePath(recording.id, newPath)
+    }
+  }
+  setMediaLocation(legacyRoot, 'owned')
+}
 /**
  * Moves every recording's media directory into `newRoot`, repoints each
  * moved recording's `source_path` there, then makes `newRoot` the configured
@@ -54,30 +107,30 @@ function isNested(parent: string, child: string): boolean {
 export async function relocateMediaRoot(newRoot: string): Promise<string> {
   const resolvedNew = resolve(newRoot)
   const currentRoot = resolve(getMediaRoot())
-  if (resolvedNew === currentRoot) return currentRoot
+  const defaultRoot = resolve(defaultMediaPath())
+  const targetRoot = resolvedNew === defaultRoot ? defaultRoot : join(resolvedNew, MEDIA_SUBDIR)
+  if (targetRoot === currentRoot) return currentRoot
 
-  if (isNested(currentRoot, resolvedNew) || isNested(resolvedNew, currentRoot)) {
+  if (mediaRootsOverlap(currentRoot, targetRoot)) {
     throw new RelocateError(
       'Choose a folder that is not inside — or a parent of — the current recordings folder.'
     )
   }
 
-  ensure(resolvedNew)
+  ensureOwnedMediaRoot(targetRoot, getLibraryId(), targetRoot === defaultRoot)
 
   for (const recording of listRecordings()) {
-    if (!recording.sourcePath) continue
-    const recordingId = basename(dirname(recording.sourcePath))
-    const fileName = basename(recording.sourcePath)
-    const oldDir = join(currentRoot, recordingId)
-    const newDir = join(resolvedNew, recordingId)
+    const oldDir = join(currentRoot, recording.id)
+    const newDir = join(targetRoot, recording.id)
 
     // Already moved (a previous attempt got partway through), or the file
     // lives somewhere repair-paths.ts hasn't reconciled yet — either way,
     // nothing here to move.
-    if (!existsSync(oldDir)) continue
-
-    await moveDir(oldDir, newDir)
-    setRecordingSourcePath(recording.id, join(newDir, fileName))
+    if (existsSync(oldDir)) await moveVerifiedMediaDir(oldDir, newDir)
+    if (recording.sourcePath && relative(oldDir, recording.sourcePath) === 'recording.wav') {
+      const newPath = join(newDir, 'recording.wav')
+      if (existsSync(newPath)) setRecordingSourcePath(recording.id, newPath)
+    }
   }
 
   // Landing back on the default folder clears the override (stores null)
@@ -85,16 +138,6 @@ export async function relocateMediaRoot(newRoot: string): Promise<string> {
   // reads true again, and a future change to what "default" means (e.g. a
   // moved userData directory) is still tracked dynamically instead of frozen
   // at whatever it resolved to on this call.
-  setConfiguredMediaRoot(resolvedNew === resolve(defaultMediaPath()) ? null : resolvedNew)
-  return resolvedNew
-}
-
-async function moveDir(from: string, to: string): Promise<void> {
-  try {
-    await rename(from, to)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    await cp(from, to, { recursive: true })
-    await rm(from, { recursive: true, force: true })
-  }
+  setMediaLocation(resolvedNew === defaultRoot ? null : resolvedNew, resolvedNew === defaultRoot ? 'adopted' : 'owned')
+  return targetRoot
 }

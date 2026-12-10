@@ -6,6 +6,7 @@ import { ENGINES } from '@shared/models'
 import { engineSidecar } from '../services/transcription'
 import { defaultMediaPath, userDataPath } from '../paths'
 import { logFilePath } from '../log'
+import { safeDiagnosticReport } from '../services/diagnostics'
 import {
   getAutoPopOutOnMinimize,
   getCaptureSystemAudio,
@@ -13,6 +14,7 @@ import {
   getMicDeviceId,
   getNoiseSuppression,
   getRagSettings,
+  getRagEmbeddingModel,
   getTranscriptionSettings,
   setAutoPopOutOnMinimize,
   setCaptureSystemAudio,
@@ -52,6 +54,7 @@ import { queueImport } from '../services/importer'
 import { deleteRecordingMedia } from '../services/media-cleanup'
 import { getMediaRoot, isDefaultMediaRoot, relocateMediaRoot } from '../services/storage'
 import {
+  acknowledgeRecordingFlush,
   addMarker,
   cancelRecording,
   getRecordingStatus,
@@ -235,15 +238,21 @@ const handlers: Handlers = {
     startRecording({ title, hasSystemAudio, sampleRate }),
 
   'recording:chunk': ({ samples }) => {
+    if (!(samples instanceof Uint8Array) || samples.byteLength === 0 ||
+        samples.byteLength > 64 * 1024 || samples.byteLength % 2 !== 0) {
+      throw new Error('Invalid audio block')
+    }
     // Arrives as a Uint8Array view of the renderer's Int16Array. Buffer.from on
     // the view (not the ArrayBuffer) respects byteOffset/byteLength, and copies
     // rather than aliasing memory the structured clone owns.
-    writeChunk(Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength))
+    return writeChunk(Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength))
   },
 
   'recording:pause': ({ paused }) => setPaused(paused),
 
   'recording:stop': () => stopRecording(),
+
+  'recording:flushComplete': ({ recordingId }) => acknowledgeRecordingFlush(recordingId),
 
   'recording:cancel': () => cancelRecording(),
 
@@ -272,6 +281,7 @@ const handlers: Handlers = {
   },
 
   'logs:read': () => readFile(logFilePath(), 'utf8').catch(() => ''),
+  'diagnostics:get': () => safeDiagnosticReport(),
 
   'models:list': () => listModelStatuses(),
 
@@ -329,8 +339,8 @@ const handlers: Handlers = {
 
   'bundle:import': () => importBundle(),
 
-  'speakers:detect': ({ recordingId }) => {
-    queueSpeakerDetection(recordingId)
+  'speakers:detect': ({ recordingId, numSpeakers, splitting }) => {
+    queueSpeakerDetection(recordingId, { numSpeakers, splitting })
   },
 
   'speakers:cancel': ({ recordingId }) => {
@@ -382,7 +392,11 @@ const handlers: Handlers = {
   'rag:getSettings': () => getRagSettings(),
 
   'rag:setSettings': (patch) => {
-    if (patch.embeddingModel != null) setRagEmbeddingModel(patch.embeddingModel)
+    if (patch.embeddingModel != null) {
+      const changed = patch.embeddingModel !== getRagEmbeddingModel()
+      setRagEmbeddingModel(patch.embeddingModel)
+      if (changed) void reindexAllRecordings().catch((err) => console.error('[rag] reindex failed:', err))
+    }
     if (patch.chatModel != null) setRagChatModel(patch.chatModel)
     if (patch.serverUrl != null) setRagServerUrl(patch.serverUrl)
     return getRagSettings()
@@ -392,8 +406,20 @@ const handlers: Handlers = {
 
   'rag:reindexAll': () => reindexAllRecordings(),
 
-  'ask:ask': ({ question, recordingId }) => answerQuestion(question, recordingId)
+  'ask:ask': async ({ question, recordingId, requestId }) => {
+    if (!requestId || requestId.length > 100 || activeAsks.has(requestId)) throw new Error('Invalid Ask request')
+    const controller = new AbortController()
+    activeAsks.set(requestId, controller)
+    try {
+      return await answerQuestion(question, recordingId, controller.signal)
+    } finally {
+      activeAsks.delete(requestId)
+    }
+  },
+  'ask:cancel': ({ requestId }) => { activeAsks.get(requestId)?.abort() }
 }
+
+const activeAsks = new Map<string, AbortController>()
 
 function currentSettings(): RecordingSettings {
   return {

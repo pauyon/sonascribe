@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AskCitation, AskResult } from '@shared/ollama'
 import { api } from '../lib/api'
 import { formatDuration } from '../lib/format'
@@ -28,22 +28,34 @@ export default function AskPanel({
   const [result, setResult] = useState<AskResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const activeRequest = useRef<string | null>(null)
   const { copyState, copy, reset } = useCopyToClipboard()
+  useEffect(() => () => {
+    if (activeRequest.current) void api.invoke('ask:cancel', { requestId: activeRequest.current })
+    activeRequest.current = null
+  }, [])
 
   async function ask(): Promise<void> {
     const trimmed = question.trim()
     if (!trimmed || loading) return
     setLoading(true)
+    const requestId = crypto.randomUUID()
+    activeRequest.current = requestId
     setError(null)
     reset()
     try {
-      const response = await api.invoke('ask:ask', { question: trimmed, recordingId })
-      setResult(response)
+      const response = await api.invoke('ask:ask', { question: trimmed, recordingId, requestId })
+      if (activeRequest.current === requestId) setResult(response)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setResult(null)
+      if (activeRequest.current === requestId) {
+        setError(err instanceof Error ? err.message : String(err))
+        setResult(null)
+      }
     } finally {
-      setLoading(false)
+      if (activeRequest.current === requestId) {
+        activeRequest.current = null
+        setLoading(false)
+      }
     }
   }
 
@@ -82,7 +94,13 @@ export default function AskPanel({
 
       {error && <div className="banner banner--error">{error}</div>}
 
-      {loading && <p className="ask__loading">Thinking…</p>}
+      {loading && <p className="ask__loading">Thinking… <button type="button" className="btn" onClick={() => {
+        if (activeRequest.current) void api.invoke('ask:cancel', { requestId: activeRequest.current })
+        activeRequest.current = null
+        setLoading(false)
+        setResult(null)
+        setError('Question cancelled')
+      }}>Cancel</button></p>}
 
       {result && !loading && (
         <div className="ask__result">

@@ -61,14 +61,25 @@ export function listChunksForSearch(recordingId?: string): ChunkForSearch[] {
   return rows.map(toChunk)
 }
 
+export function getTranscriptRevision(recordingId: string): number | null {
+  const row = getDb().prepare('SELECT revision FROM transcript_revisions WHERE recording_id = ?')
+    .get(recordingId) as { revision: number } | undefined
+  return row?.revision ?? null
+}
+
 /** Replaces every chunk for a recording in one transaction — old rows gone, new ones in. */
 export function replaceChunksForRecording(
   recordingId: string,
-  chunks: Array<{ startMs: number; endMs: number; text: string; embedding: Uint8Array; modelId: string }>
-): void {
+  chunks: Array<{ startMs: number; endMs: number; text: string; embedding: Uint8Array; modelId: string }>,
+  expectedRevision?: number
+): boolean {
   const db = getDb()
   db.exec('BEGIN')
   try {
+    if (expectedRevision !== undefined && getTranscriptRevision(recordingId) !== expectedRevision) {
+      db.exec('ROLLBACK')
+      return false
+    }
     db.prepare('DELETE FROM chunk_embeddings WHERE recording_id = ?').run(recordingId)
 
     const insert = db.prepare(
@@ -90,6 +101,7 @@ export function replaceChunksForRecording(
     }
 
     db.exec('COMMIT')
+    return true
   } catch (err) {
     db.exec('ROLLBACK')
     throw err
@@ -97,12 +109,12 @@ export function replaceChunksForRecording(
 }
 
 /** Chunk count and how many distinct recordings have at least one — drives the Settings "N chunks indexed" line. */
-export function getChunkIndexStats(): { chunkCount: number; indexedRecordings: number } {
+export function getChunkIndexStats(modelId: string, legacyModelId: string): { chunkCount: number; indexedRecordings: number } {
   const db = getDb()
   const row = db
     .prepare(
-      'SELECT COUNT(*) AS chunk_count, COUNT(DISTINCT recording_id) AS indexed_recordings FROM chunk_embeddings'
+      'SELECT COUNT(*) AS chunk_count, COUNT(DISTINCT recording_id) AS indexed_recordings FROM chunk_embeddings WHERE model_id IN (?, ?)'
     )
-    .get() as unknown as { chunk_count: number; indexed_recordings: number }
+    .get(modelId, legacyModelId) as unknown as { chunk_count: number; indexed_recordings: number }
   return { chunkCount: row.chunk_count, indexedRecordings: row.indexed_recordings }
 }

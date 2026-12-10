@@ -268,5 +268,27 @@ export const MIGRATIONS: Migration[] = [
       -- reads as 1 — see db/transcript.ts.
       ALTER TABLE words ADD COLUMN probability REAL;
     `
+  },
+  {
+    version: 15,
+    name: 'transcript_revision',
+    sql: /* sql */ `
+      CREATE TABLE transcript_revisions (
+        recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO transcript_revisions (recording_id, revision)
+        SELECT id, 0 FROM recordings;
+      CREATE TRIGGER transcript_revision_insert AFTER INSERT ON utterances BEGIN
+        INSERT INTO transcript_revisions (recording_id, revision) VALUES (NEW.recording_id, 1)
+        ON CONFLICT(recording_id) DO UPDATE SET revision = revision + 1;
+      END;
+      CREATE TRIGGER transcript_revision_update AFTER UPDATE ON utterances BEGIN
+        UPDATE transcript_revisions SET revision = revision + 1 WHERE recording_id = NEW.recording_id;
+      END;
+      CREATE TRIGGER transcript_revision_delete AFTER DELETE ON utterances BEGIN
+        UPDATE transcript_revisions SET revision = revision + 1 WHERE recording_id = OLD.recording_id;
+      END;
+    `
   }
 ]

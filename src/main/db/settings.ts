@@ -1,6 +1,7 @@
 import { type AsrEngine, DEFAULT_ENGINE, defaultModelForEngine } from '@shared/models'
 import { DEFAULT_OLLAMA_SERVER_URL, type RagSettings } from '@shared/ollama'
 import type { TranscriptionSettings } from '@shared/ipc'
+import { randomUUID } from 'node:crypto'
 import { getDb } from './index'
 
 /** Typed accessors over the settings key/value table. */
@@ -12,6 +13,8 @@ const KEYS = {
   captureSystemAudio: 'recording.captureSystemAudio',
   autoPopOutOnMinimize: 'recording.autoPopOutOnMinimize',
   mediaRoot: 'recording.mediaRoot',
+  mediaRootLayout: 'recording.mediaRootLayout',
+  libraryId: 'recording.libraryId',
   transcriptionEngine: 'transcription.engine',
   transcriptionLanguage: 'transcription.language',
   modelIdForEngine: (engine: AsrEngine): string => `transcription.modelId.${engine}`,
@@ -133,6 +136,36 @@ export function setMediaRoot(path: string | null): void {
   set(KEYS.mediaRoot, path ?? '')
 }
 
+export type MediaRootLayout = 'owned' | 'adopted'
+
+export function getMediaRootLayout(): MediaRootLayout | null {
+  const layout = get(KEYS.mediaRootLayout)
+  return layout === 'owned' || layout === 'adopted' ? layout : null
+}
+
+/** Persist the folder and its interpretation together, including during upgrades. */
+export function setMediaLocation(path: string | null, layout: MediaRootLayout): void {
+  const db = getDb()
+  db.exec('BEGIN')
+  try {
+    setMediaRoot(path)
+    set(KEYS.mediaRootLayout, layout)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+/** Stable identity for ownership markers; old libraries receive one on upgrade. */
+export function getLibraryId(): string {
+  const existing = get(KEYS.libraryId)
+  if (existing) return existing
+  const id = randomUUID()
+  set(KEYS.libraryId, id)
+  return id
+}
+
 /** Which ASR engine is currently selected, or null if none has been chosen yet. */
 export function getTranscriptionEngine(): AsrEngine | null {
   return get(KEYS.transcriptionEngine) as AsrEngine | null
@@ -184,6 +217,10 @@ export function getRagServerUrl(): string {
 }
 
 export function setRagServerUrl(url: string): void {
+  const parsed = new URL(url)
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) {
+    throw new Error('Ollama server must be an HTTP or HTTPS URL without credentials')
+  }
   set(KEYS.ragServerUrl, url)
 }
 

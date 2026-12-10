@@ -13,11 +13,12 @@ import {
   resetInterruptedSpeakerDetections,
   resetInterruptedTranscriptions
 } from './db/repair-paths'
-import { sweepOrphanedMedia } from './services/media-cleanup'
 import { sweepOrphanedChunks } from './services/audio-chunks'
 import { cancelAllTranscriptions } from './services/jobs'
 import { cancelAllSpeakerDetections } from './services/speaker-jobs'
-import { cancelRecording, isRecording, stopRecording } from './services/recorder'
+import { cancelRecording, getRecordingElapsedMs, isRecording, stopRecording } from './services/recorder'
+import { migrateConfiguredMediaRoot } from './services/storage'
+import { isAllowedExternalUrl } from './external-url'
 import { getAutoPopOutOnMinimize } from './db/settings'
 import { closeMiniRecorderWindow, openMiniRecorderWindow } from './windows/mini-recorder'
 import { setMainWindow } from './windows/main-window'
@@ -115,10 +116,12 @@ if (!app.requestSingleInstanceLock()) {
         defaultId: 0,
         cancelId: 2,
         message: 'A recording is in progress',
-        detail: 'Stop and save it, discard it, or cancel and keep recording.'
+        detail: `${Math.round(getRecordingElapsedMs() / 1000)} seconds have been recorded. Discard permanently deletes this audio.`,
       })
       if (choice === 2) return
-      void (choice === 0 ? stopRecording() : cancelRecording()).then(() => mainWindow?.destroy())
+      void (choice === 0 ? stopRecording() : cancelRecording())
+        .then(() => mainWindow?.destroy())
+        .catch((err: unknown) => console.error('[recorder] could not close recording:', err))
     })
 
     // Opt-in convenience: only while a recording is actually running, and only
@@ -131,7 +134,7 @@ if (!app.requestSingleInstanceLock()) {
     // Any target="_blank" or external link opens in the user's browser, never in
     // an app window with our preload attached.
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-      void shell.openExternal(url)
+      if (isAllowedExternalUrl(url)) void shell.openExternal(url).catch((err: unknown) => console.warn('[url] open failed:', err))
       return { action: 'deny' }
     })
 
@@ -154,6 +157,7 @@ if (!app.requestSingleInstanceLock()) {
     migrateLegacyUserData()
 
     initDb()
+    await migrateConfiguredMediaRoot()
     // Media rows hold absolute paths; a moved user-data directory invalidates
     // them, so repoint anything that no longer resolves.
     repairMediaPaths()
@@ -165,9 +169,6 @@ if (!app.requestSingleInstanceLock()) {
     await resetInterruptedRecordings()
     resetInterruptedTranscriptions()
     resetInterruptedSpeakerDetections()
-    // Reclaim audio stranded by earlier versions, or by a crash between deleting
-    // a row and deleting its files.
-    void sweepOrphanedMedia()
     // Reclaim scratch chunk WAVs left by a transcription killed mid-run.
     void sweepOrphanedChunks()
     registerMediaProtocolHandler()

@@ -17,6 +17,7 @@ import HelpTip from '../components/HelpTip'
 import Icon from '../components/Icon'
 import LiveWaveform, { type LiveWaveformHandle } from '../components/LiveWaveform'
 import MarkerRow from '../components/MarkerRow'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 /** Peak level meter for one source. */
 function Meter({
@@ -100,6 +101,7 @@ export default function Record(): React.JSX.Element {
   const [recording, setRecording] = useState(false)
   const [paused, setPaused] = useState(false)
   const [elapsedMs, setElapsedMs] = useState(0)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
   /** This session's markers, oldest first — the mini window can add one too, so this stays in sync via broadcasts rather than only this window's own clicks. */
   const [markers, setMarkers] = useState<Marker[]>([])
   /**
@@ -193,6 +195,7 @@ export default function Record(): React.JSX.Element {
   // dropped by it anyway; this gates them at the source instead of logging an
   // error per block.
   const acceptingRef = useRef(false)
+  const pendingChunkCountRef = useRef(0)
 
   /**
    * The capture graph, open from the moment this screen is.
@@ -265,31 +268,39 @@ export default function Record(): React.JSX.Element {
     setFinishing(true)
   })
 
+  useEvent('recording:flushRequested', ({ recordingId }) => {
+    void (async () => {
+      try {
+        await sessionRef.current?.stop()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Audio flush failed; partial audio was saved.')
+      } finally {
+        sessionRef.current = null
+        acceptingRef.current = false
+        await api.invoke('recording:flushComplete', { recordingId }).catch(() => undefined)
+      }
+    })()
+  })
+
   // The single place that decides what happens once a recording is done —
   // reached the same way whether Stop was clicked here or in the mini
   // controls window, so the outcome (the warning banner, where it navigates)
   // can't depend on which one it was.
   useEvent('recording:stopped', (summary) => {
+    setConfirmingDiscard(false)
     acceptingRef.current = false
     setRecording(false)
     setPaused(false)
     pausedRef.current = false
     setFinishing(false)
     setCaptureNotice(null)
-    if (summary.silent) {
-      setError(
-        'No audio was captured, so nothing was saved. Check the input device and that its level meter moved.'
-      )
-      setMarkers([])
-      setExpandedMarkerId(null)
-      return
-    }
     navigate(`/recordings/${summary.recordingId}`)
   })
 
   // Mirrors recording:stopped for the cancel path — same reasoning, no result
   // to report either way.
   useEvent('recording:discarded', () => {
+    setConfirmingDiscard(false)
     acceptingRef.current = false
     setRecording(false)
     setPaused(false)
@@ -379,23 +390,53 @@ export default function Record(): React.JSX.Element {
     []
   )
 
+  const failCapture = useCallback((message: string): void => {
+    if (!acceptingRef.current) return
+    acceptingRef.current = false
+    setError(message)
+    const capture = sessionRef.current
+    void (async () => {
+      try {
+        await capture?.stop()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : message)
+      } finally {
+        if (sessionRef.current === capture) sessionRef.current = null
+        await api.invoke('recording:stop').catch((err: unknown) => {
+          if (err instanceof Error && !err.message.includes('No recording in progress')) {
+            setError(err.message)
+          }
+        })
+      }
+    })()
+  }, [])
+
   const handleBlock = useCallback((samples: Int16Array, peak: number) => {
     // The combined node keeps processing as long as any source is attached to
     // it, even one producing nothing, so this fires on a steady cadence
     // whenever the capture graph's audio thread is actually alive — the
     // heartbeat the stall watchdog below is built on.
     lastBlockAtRef.current = Date.now()
-    if (!acceptingRef.current) return
+    if (!acceptingRef.current) return Promise.resolve()
+    if (pendingChunkCountRef.current >= 8) {
+      failCapture('Audio delivery fell behind. Saving the partial recording.')
+      return Promise.resolve()
+    }
     // Gated the same way the chunk itself is, plus paused: the strip
     // should stop advancing exactly when "no audio is being written"
     // is true, not keep tracing the monitored signal underneath it.
     if (!pausedRef.current) liveWaveformRef.current?.push(peak)
     // A Uint8Array view keeps the structured clone to the exact bytes
     // rather than the whole backing buffer.
-    void api.invoke('recording:chunk', {
+    pendingChunkCountRef.current++
+    return api.invoke('recording:chunk', {
       samples: new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
+    }).catch((err: unknown) => {
+      failCapture(err instanceof Error ? err.message : 'Audio delivery failed. Saving the partial recording.')
+    }).finally(() => {
+      pendingChunkCountRef.current--
     })
-  }, [])
+  }, [failCapture])
 
   /**
    * Re-acquires one source in place — a mic gone quiet because another app
@@ -492,7 +533,7 @@ export default function Record(): React.JSX.Element {
         }
       }
 
-      const session = await startCapture(streams, handleLevel, handleBlock)
+      const session = await startCapture(streams, handleLevel, handleBlock, undefined, failCapture)
 
       for (const { kind, stream } of streams) {
         wireTrackWatchers(kind, stream, activeTrackRef.current, (k, r) => recoverSourceRef.current(k, r))
@@ -509,7 +550,7 @@ export default function Record(): React.JSX.Element {
     } finally {
       openingRef.current = false
     }
-  }, [acquireMic, closeSession, handleBlock, handleLevel, loadDevices, recording, wantSystem])
+  }, [acquireMic, closeSession, failCapture, handleBlock, handleLevel, loadDevices, recording, wantSystem])
 
   useEffect(() => {
     void loadDevices()
@@ -530,9 +571,9 @@ export default function Record(): React.JSX.Element {
   // Reopen whenever the source selection changes, but never mid-recording: the
   // dropdown is not shown then, and swapping the graph would break the take.
   useEffect(() => {
-    if (recording) return
+    if (recording || finishing) return
     void openMonitor()
-  }, [openMonitor, recording])
+  }, [openMonitor, recording, finishing])
 
   // Everything open is closed on the way out, recording or not. A monitor left
   // running would hold the microphone for the rest of the session. This is a
@@ -543,11 +584,19 @@ export default function Record(): React.JSX.Element {
   // was this effect's original behavior and deleted the file outright).
   useEffect(() => {
     return () => {
-      if (acceptingRef.current) void api.invoke('recording:stop')
+      const wasRecording = acceptingRef.current
       const session = sessionRef.current
       sessionRef.current = null
-      acceptingRef.current = false
-      if (session) void session.stop()
+      void (async () => {
+        try {
+          await session?.stop()
+        } catch (err) {
+          console.warn('[capture] could not flush while closing:', err)
+        } finally {
+          acceptingRef.current = false
+          if (wasRecording) await api.invoke('recording:stop').catch(() => undefined)
+        }
+      })()
       if (micTestTimerRef.current) clearInterval(micTestTimerRef.current)
       micTestSourceRef.current?.stop()
     }
@@ -707,7 +756,7 @@ export default function Record(): React.JSX.Element {
         return
       }
 
-      const rebuilt = await startCapture(streams, handleLevel, handleBlock, originalRate)
+      const rebuilt = await startCapture(streams, handleLevel, handleBlock, originalRate, failCapture)
       for (const { kind, stream } of streams) {
         wireTrackWatchers(kind, stream, activeTrackRef.current, (k, r) => recoverSourceRef.current(k, r))
       }
@@ -718,7 +767,7 @@ export default function Record(): React.JSX.Element {
     } finally {
       rebuildingGraphRef.current = false
     }
-  }, [acquireMic, handleBlock, handleLevel, openKinds, showCaptureNotice])
+  }, [acquireMic, failCapture, handleBlock, handleLevel, openKinds, showCaptureNotice])
 
   // The watchdog itself: polls the heartbeat rather than reacting to an event,
   // since a stalled render thread produces no event of any kind to react to.
@@ -868,7 +917,6 @@ export default function Record(): React.JSX.Element {
     // recording:sessionEnded/recording:stopped handlers above do the same
     // (and are what actually run when Stop is clicked from the mini window
     // instead), so this is belt-and-braces rather than load-bearing here.
-    acceptingRef.current = false
     setRecording(false)
     setPaused(false)
     pausedRef.current = false
@@ -1103,7 +1151,7 @@ export default function Record(): React.JSX.Element {
                 <Icon name="stop" />
                 Stop and save
               </button>
-              <button className="btn btn--ghost btn--icon" onClick={discard}>
+              <button className="btn btn--ghost btn--icon" onClick={() => setConfirmingDiscard(true)}>
                 <Icon name="trash" />
                 Discard
               </button>
@@ -1269,6 +1317,16 @@ export default function Record(): React.JSX.Element {
           </div>
         )}
       </div>
+
+      {confirmingDiscard && recording && (
+        <ConfirmDialog
+          title="Discard this recording?"
+          message={`${formatDuration(elapsedMs)} of audio will be deleted permanently.`}
+          confirmLabel="Discard recording"
+          onConfirm={() => { setConfirmingDiscard(false); void discard() }}
+          onCancel={() => setConfirmingDiscard(false)}
+        />
+      )}
 
       <div className="recorder__note">
         <p>Microphone and system audio are mixed together into one recorded file.</p>

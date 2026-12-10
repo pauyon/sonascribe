@@ -1,4 +1,5 @@
 import { dirname } from 'node:path'
+import type { SpeakerSplitting } from '@shared/types'
 import { resolveBundledModel, resolveSidecar } from './sidecars'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
 
@@ -24,19 +25,19 @@ export interface SpeakerSegment {
  */
 export { SidecarProcessError as DiarizationError }
 
-/** How eagerly to split voices into separate speakers when the count isn't known. */
-export type SpeakerSplitting = 'merge' | 'balanced' | 'split'
-
 export interface DiarizeOptions {
   wavPath: string
   /**
    * Speaker count when known. More accurate than thresholding — most
    * meetings know their own headcount.
    *
-   * A ceiling rather than an exact figure, despite the flag's name: asking
-   * for 3 clusters on audio holding two voices returns 2, and asking for 5
-   * returns 4. It stops the count running away without inventing speakers
-   * to fill a quota.
+   * Treat it as an exact target, not a ceiling. Measured against
+   * sherpa-onnx 1.13.6 on a four-turn, two-voice recording, asking for 3
+   * returned 3 and asking for 4 returned 4, splitting one voice across the
+   * surplus clusters; only `numSpeakers: 2` recovered the real pair. So
+   * pass it when the figure is known and leave it null otherwise — an
+   * over-estimate invents people, which is as wrong as the merging it was
+   * meant to prevent.
    */
   numSpeakers?: number | null
   /** Distance threshold used when the count is unknown. Lower splits more eagerly (more speakers), higher merges more. */

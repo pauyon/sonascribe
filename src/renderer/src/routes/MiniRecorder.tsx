@@ -134,6 +134,7 @@ export default function MiniRecorder(): React.JSX.Element {
   }
 
   async function discard(): Promise<void> {
+    if (!window.confirm(`Discard ${formatDuration(elapsedMs)} of recorded audio permanently?`)) return
     setFinishing(true)
     try {
       await api.invoke('recording:cancel')

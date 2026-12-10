@@ -17,6 +17,7 @@ import type {
   Platform,
   Recording,
   Speaker,
+  SpeakerDetectOptions,
   Utterance
 } from './types'
 import type { AsrEngine, ModelDownloadProgress, ModelStatus } from './models'
@@ -172,9 +173,14 @@ export interface ApiSchema {
     response: {
       recordingId: string
       durationMs: number
-      /** True if nothing was captured — mic and system audio both silent — so the UI can say what happened. */
+      /** True if the retained recording was measured as silent. */
       silent: boolean
     }
+  }
+  /** Renderer confirms the worklet's final block has reached main. */
+  'recording:flushComplete': {
+    request: { recordingId: string }
+    response: void
   }
   /** Discards an in-progress recording and everything captured so far. */
   'recording:cancel': {
@@ -267,6 +273,11 @@ export interface ApiSchema {
    * themselves. Empty string if nothing has been logged yet.
    */
   'logs:read': {
+    request: void
+    response: string
+  }
+  /** Redacted local report with versions, availability and aggregate failure counts. */
+  'diagnostics:get': {
     request: void
     response: string
   }
@@ -387,9 +398,14 @@ export interface ApiSchema {
    * Queues speaker detection for a recording — only meaningful once it has
    * a transcript, and re-runnable afterward. Same synchronous-claim-then-
    * validate shape as `transcript:start`.
+   *
+   * The options are what the user knows and the diarizer cannot work out:
+   * how many people are on the recording, or which way to lean when that is
+   * unknown. Omitting both runs the `balanced` preset, which is what a
+   * first, one-click detection does.
    */
   'speakers:detect': {
-    request: { recordingId: string }
+    request: { recordingId: string } & SpeakerDetectOptions
     response: void
   }
   'speakers:cancel': {
@@ -480,8 +496,12 @@ export interface ApiSchema {
   }
   /** Answers a question grounded in retrieved transcript chunks — one recording's when `recordingId` is given, the whole library's otherwise. */
   'ask:ask': {
-    request: { question: string; recordingId?: string }
+    request: { question: string; recordingId?: string; requestId: string }
     response: AskResult
+  }
+  'ask:cancel': {
+    request: { requestId: string }
+    response: void
   }
 }
 
@@ -561,8 +581,10 @@ export interface EventSchema {
    * that's already gone otherwise fails silently, over and over.
    */
   'recording:sessionEnded': { recordingId: string }
+  /** Main asks the capture window to flush its partially filled worklet block. */
+  'recording:flushRequested': { recordingId: string }
   /**
-   * A recording finished successfully (or failed for lack of any audio) and
+   * A recording finished and its audio was retained, including silent takes, and
    * is fully processed — the same result `recording:stop` resolves with,
    * broadcast so whichever window didn't initiate the stop can react too.
    */
@@ -631,6 +653,7 @@ export const CHANNELS = [
   'recording:chunk',
   'recording:pause',
   'recording:stop',
+  'recording:flushComplete',
   'recording:cancel',
   'recording:openMiniControls',
   'recording:status',
@@ -641,6 +664,7 @@ export const CHANNELS = [
   'recording:reportCaptureState',
   'shell:showItemInFolder',
   'logs:read',
+  'diagnostics:get',
   'models:list',
   'models:download',
   'models:cancelDownload',
@@ -677,7 +701,8 @@ export const CHANNELS = [
   'rag:setSettings',
   'rag:getIndexStatus',
   'rag:reindexAll',
-  'ask:ask'
+  'ask:ask',
+  'ask:cancel'
 ] as const satisfies readonly Channel[]
 
 export const EVENTS = [
@@ -690,6 +715,7 @@ export const EVENTS = [
   'recording:markerUpdated',
   'recording:markerRemoved',
   'recording:sessionEnded',
+  'recording:flushRequested',
   'recording:stopped',
   'recording:discarded',
   'recording:captureWarning',

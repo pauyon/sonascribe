@@ -1,3 +1,5 @@
+import { acquireBackgroundSlot } from './job-resources'
+
 /**
  * Generic bookkeeping for a serial, cancellable, per-recording job queue.
  *
@@ -118,13 +120,23 @@ export function createJobQueue(options: JobQueueOptions): JobQueue {
       while (queue.length > 0) {
         const job = queue.shift()
         if (!job) break
+        let release: (() => void) | undefined
+        let started = false
         try {
+          release = await acquireBackgroundSlot(job.controller.signal)
+          if (job.controller.signal.aborted) throw new Error('Aborted')
+          started = true
           await job.run()
         } catch (err) {
-          console.error(`${options.logLabel} ${job.recordingId} failed:`, err)
+          if (!job.controller.signal.aborted) console.error(`${options.logLabel} ${job.recordingId} failed:`, err)
         } finally {
-          controllers.delete(job.recordingId)
-          activeProgress.delete(job.recordingId)
+          try {
+            if (!started && job.controller.signal.aborted) options.onDropped(job.recordingId)
+          } finally {
+            release?.()
+            controllers.delete(job.recordingId)
+            activeProgress.delete(job.recordingId)
+          }
         }
       }
     } finally {
