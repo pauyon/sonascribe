@@ -112,6 +112,21 @@ function ffmpegPath() {
 }
 
 /**
+ * Any H.264-ish encoder will do: the fixture needs a real video stream only so
+ * the importer's -vn path has something to strip. Which encoder exists depends
+ * on the platform's ffmpeg build — the Windows/Linux LGPL builds carry
+ * libopenh264, while the macOS GPL build (ffmpeg-static) carries libx264
+ * instead, so neither name can be hardcoded.
+ */
+async function pickVideoEncoder(ff) {
+  const { stdout } = await exec(ff, ['-hide_banner', '-encoders'])
+  const found = ['libopenh264', 'libx264', 'h264_videotoolbox', 'mpeg4']
+    .find((name) => stdout.includes(` ${name} `))
+  if (!found) throw new Error('this ffmpeg build has no usable video encoder for the MP4 fixture')
+  return found
+}
+
+/**
  * Builds two fixtures: a plain stereo MP3, and an MP4 that really does carry a
  * video stream — the latter is the only way to prove the importer's -vn path
  * strips video instead of failing on it.
@@ -129,7 +144,7 @@ async function buildFixtures() {
   await exec(ff, ['-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=15:duration=3',
     '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=3',
-    '-c:v', 'libopenh264', '-c:a', 'aac', '-ac', '2', '-shortest', '-y', mp4])
+    '-c:v', await pickVideoEncoder(ff), '-c:a', 'aac', '-ac', '2', '-shortest', '-y', mp4])
 
   return { mp3, mp4 }
 }
@@ -603,9 +618,25 @@ const editorUi = await evaluate(client, `
 `)
 check('the editor shows the recording title', editorUi.title === 'tone', json(editorUi))
 check('status reads Ready', editorUi.pill === 'Ready', json(editorUi.pill))
+// Reveal and delete live in the header's "⋯" menu rather than getting a
+// button each, and OverflowMenu renders its items only while open — so the
+// trigger has to be clicked before they exist in the DOM at all. The trigger
+// itself is icon-only, which is why it reads as an empty-text button.
+const overflow = await evaluate(client, `
+  (async () => {
+    const trigger = document.querySelector('.page__actions .overflow-menu__trigger');
+    if (!trigger) return { error: 'no overflow trigger inside .page__actions' };
+    trigger.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const labels = [...document.querySelectorAll('.overflow-menu__list [role="menuitem"]')]
+      .map((b) => b.textContent.trim());
+    trigger.click();
+    return { labels };
+  })()
+`)
 check('reveal-in-folder and delete controls are present',
-  editorUi.buttons.includes('Reveal in folder') && editorUi.buttons.includes('Delete recording'),
-  json(editorUi.buttons))
+  overflow.labels?.includes('Reveal in folder') && overflow.labels?.includes('Delete recording'),
+  json(overflow))
 
 await evaluate(client, `location.hash = '#/library'`)
 
