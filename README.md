@@ -297,10 +297,16 @@ so `services/audio-chunks.ts` splits long audio into silence-aware windows
 and `parakeet.ts` runs a small worker pool over them, which is also what
 turns "no progress" into a real, incrementally-climbing percentage. A
 transcript is stored as `utterances`/`words`; `TranscriptPanel.tsx` groups a
-long utterance's words into ~500-character paragraphs for display (split
+long utterance's words into ~160-character paragraphs for display (split
 only at sentence ends) without touching the stored row, so one five-minute
 monologue doesn't render as an unbroken wall of text under a single
 timestamp.
+
+Correcting a transcript word keeps its original playback timing when the
+word count stays the same. Added or removed words receive estimated timing
+between unchanged words, so word-by-word follow-along remains available.
+Lines edited in older versions regain approximate highlighting from their
+utterance time range without rewriting the saved transcript.
 
 **Speaker detection takes its options per run and remembers nothing.** How
 many people are on a recording is the one input the diarizer cannot work out

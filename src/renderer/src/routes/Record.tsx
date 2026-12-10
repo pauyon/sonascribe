@@ -89,11 +89,12 @@ function wireTrackWatchers(
 export default function Record(): React.JSX.Element {
   const navigate = useNavigate()
   const { data: info } = useQuery('app:info')
-  const { data: settings, refetch: refetchSettings } = useQuery('settings:get')
+  const { data: settings, error: settingsLoadError, refetch: refetchSettings } = useQuery('settings:get')
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [deviceId, setDeviceId] = useState<string>('')
   const [wantSystem, setWantSystem] = useState(true)
+  const [choiceReady, setChoiceReady] = useState(false)
   // Applied once, the first time settings arrive — later refetches (e.g. from
   // toggling mic processing) must not stomp on a choice made mid-session.
   const appliedStoredChoice = useRef(false)
@@ -211,6 +212,9 @@ export default function Record(): React.JSX.Element {
   const pauseStartRef = useRef(0)
   /** Guards against two monitor starts overlapping when settings change quickly. */
   const openingRef = useRef(false)
+  /** A selection made during an in-flight open must be applied when it finishes. */
+  const pendingMonitorOpenRef = useRef(false)
+  const [monitorRetry, setMonitorRetry] = useState(0)
   /**
    * Mirrors `paused` for the combined-block callback, which is created once
    * inside `openMonitor`'s useCallback and does not reopen on every pause
@@ -507,7 +511,11 @@ export default function Record(): React.JSX.Element {
    * afterwards.
    */
   const openMonitor = useCallback(async () => {
-    if (recording || openingRef.current) return
+    if (recording) return
+    if (openingRef.current) {
+      pendingMonitorOpenRef.current = true
+      return
+    }
     openingRef.current = true
     setSystemNote(null)
 
@@ -549,6 +557,10 @@ export default function Record(): React.JSX.Element {
       void loadDevices()
     } finally {
       openingRef.current = false
+      if (pendingMonitorOpenRef.current) {
+        pendingMonitorOpenRef.current = false
+        setMonitorRetry((value) => value + 1)
+      }
     }
   }, [acquireMic, closeSession, failCapture, handleBlock, handleLevel, loadDevices, recording, wantSystem])
 
@@ -562,18 +574,24 @@ export default function Record(): React.JSX.Element {
   // has since been unplugged just will not be in `devices`, and the <Select>
   // falls back to "System default" on its own — no validation needed here.
   useEffect(() => {
-    if (appliedStoredChoice.current || !settings) return
+    if (appliedStoredChoice.current || (!settings && !settingsLoadError)) return
     appliedStoredChoice.current = true
-    if (settings.micDeviceId) setDeviceId(settings.micDeviceId)
-    setWantSystem(settings.captureSystemAudio)
-  }, [settings])
+    if (settings) {
+      setDeviceId(settings.micDeviceId ?? '')
+      setWantSystem(settings.captureSystemAudio)
+    }
+    // Wait for these state values to reach the next render before opening the
+    // monitor. Otherwise the first request uses the initial default device;
+    // the saved-device retry is dropped while that first open is in flight.
+    setChoiceReady(true)
+  }, [settings, settingsLoadError])
 
   // Reopen whenever the source selection changes, but never mid-recording: the
   // dropdown is not shown then, and swapping the graph would break the take.
   useEffect(() => {
-    if (recording || finishing) return
+    if (!choiceReady || recording || finishing) return
     void openMonitor()
-  }, [openMonitor, recording, finishing])
+  }, [choiceReady, openMonitor, recording, finishing, monitorRetry])
 
   // Everything open is closed on the way out, recording or not. A monitor left
   // running would hold the microphone for the rest of the session. This is a

@@ -748,6 +748,25 @@ check('two sources fed into one node sum into an audible signal',
 
 // Exercise the real Record screen's worklet -> IPC -> stop flush handshake.
 await evaluate(client, `window.api.invoke('settings:set', { captureSystemAudio: false })`)
+const savedMicId = await evaluate(client, `(async () => {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices.find((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default')?.deviceId ?? null;
+})()`)
+if (savedMicId) {
+  await evaluate(client, `window.api.invoke('settings:set', { micDeviceId: ${json(savedMicId)} })`)
+  await evaluate(client, `
+    window.__micRequests = [];
+    window.__originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      window.__micRequests.push(constraints);
+      if (window.__micRequests.length === 1) await new Promise((resolve) => setTimeout(resolve, 500));
+      return window.__originalGetUserMedia(constraints);
+    };
+    true
+  `)
+} else {
+  skip('saved microphone startup', 'the fake media device exposed no non-default audio input id')
+}
 await evaluate(client, `location.hash = '#/record'; true`)
 let recordReady = false
 for (let i = 0; i < 50; i++) {
@@ -757,6 +776,17 @@ for (let i = 0; i < 50; i++) {
   await new Promise((r) => setTimeout(r, 200))
 }
 check('Record screen opens a capture device', recordReady)
+if (savedMicId) {
+  const micRequests = await evaluate(client, `window.__micRequests`)
+  check('Record screen opens the saved microphone on its first attempt',
+    micRequests[0]?.audio?.deviceId?.exact === savedMicId,
+    json(micRequests.map((request) => request.audio?.deviceId ?? null)))
+  await evaluate(client, `
+    navigator.mediaDevices.getUserMedia = window.__originalGetUserMedia;
+    delete window.__originalGetUserMedia;
+    true
+  `)
+}
 let uiRecordingId = null
 if (recordReady) {
   await evaluate(client,
@@ -1043,6 +1073,48 @@ await evaluate(client, `window.api.invoke('rag:setSettings', {
   embeddingModel: '', chatModel: '', serverUrl: 'http://127.0.0.1:11434'
 })`)
 ollamaMock.close()
+
+// Hand-correcting a word must keep its playback timing: the Editor's
+// word-follow UI is driven entirely by the returned `words` array. Do this
+// after the separate SQLite-backed Ask fixture closes its connection.
+if (asrRows.length) {
+  const lines = await evaluate(client,
+    `window.api.invoke('transcript:get', { recordingId: ${json(asrRows[0])} })`)
+  const line = lines.find((candidate) => candidate.words.length > 1)
+  if (line) {
+    const correctedWords = line.words.map((word) => word.text)
+    correctedWords[1] = 'corrected'
+    await evaluate(client, `window.api.invoke('transcript:editUtterance', ${json({
+      utteranceId: line.id, text: correctedWords.join(' ')
+    })})`)
+    const edited = await evaluate(client,
+      `window.api.invoke('transcript:get', { recordingId: ${json(asrRows[0])} })`)
+    const updated = edited.find((candidate) => candidate.id === line.id)
+    check('editing one transcript word preserves timed playback follow',
+      updated?.words.length === line.words.length &&
+      updated.words[1].text === 'corrected' &&
+      updated.words.every((word, index) =>
+        word.startMs === line.words[index].startMs && word.endMs === line.words[index].endMs),
+      json({ old: line.words.length, updated: updated?.words.length }))
+    await evaluate(client, `location.hash = '#/recordings/${asrRows[0]}'; true`)
+    let highlighted = null
+    for (let attempt = 0; attempt < 40; attempt++) {
+      highlighted = await evaluate(client, `(async () => {
+        const audio = document.querySelector('audio');
+        const word = [...document.querySelectorAll('.word')].find((node) => node.textContent.trim() === 'corrected');
+        if (!audio || !word || audio.readyState < 1) return null;
+        audio.currentTime = ${updated?.words[1]?.startMs ?? 0} / 1000;
+        audio.dispatchEvent(new Event('timeupdate'));
+        return document.querySelector('.word--now')?.textContent.trim() ?? null;
+      })()`)
+      if (highlighted === 'corrected') break
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    check('the corrected word is highlighted at its playback time', highlighted === 'corrected', json(highlighted))
+  } else {
+    skip('edited transcript word timing', 'no multi-word utterance was produced')
+  }
+}
 
 await evaluate(client, `location.hash = '#/library'`)
 

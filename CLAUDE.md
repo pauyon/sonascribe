@@ -74,6 +74,7 @@ src/
                             the knowledge base — see db/chunks.ts.
       recordings.ts         CRUD + status/duration/source-path/transcript-status setters
       transcript.ts          utterances/words CRUD — a recording's transcript
+      edited-words.ts        preserve or estimate word timings after a text edit
       speakers.ts            speaker rows keyed by the diarizer's cluster index, so a
                               rename is one row and survives re-running detection
       chunks.ts               chunk_embeddings CRUD for the knowledge base — one recording's

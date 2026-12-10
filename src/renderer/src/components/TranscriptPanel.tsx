@@ -105,9 +105,9 @@ function paragraphize(words: TranscriptWord[]): TranscriptWord[][] {
  * line's speaker is fixed right where it's wrong — the name doubles as a
  * picker over every known speaker, not just a link to the chips above. A
  * wrong word an edit-button turns into a plain textarea for the whole
- * line — editing loses that line's word-level timing/highlighting, since a
- * hand-typed correction has no ASR timings of its own to offer. A timestamp
- * with a marker nearby carries a small flag in that marker's own color, so a
+ * line. Corrected words keep their original timing when possible; inserted
+ * or removed words have estimated timing, so follow-along remains usable. A
+ * timestamp with a marker nearby carries a small flag in that marker's own color, so a
  * marked moment stays findable while scrolling or reading instead of living
  * only in the chip row above. Two people's sentences the diarizer ran
  * together into one line can be split at any word boundary — both halves
