@@ -179,7 +179,7 @@ export default function App(): React.JSX.Element {
           </span>
           <span className="sidebar__label">SonaScribe</span>
         </div>
-        <nav className="sidebar__nav">
+        <nav className="sidebar__nav" aria-label="Main navigation">
           {NAV.map((item) => {
             // Record itself stays clickable — there must always be a way
             // back to the live page — everything else is locked while a
@@ -214,7 +214,7 @@ export default function App(): React.JSX.Element {
         {!sidebarCollapsed && <RecentList locked={recordingActive} />}
 
         <div className="sidebar__footer sidebar__label">
-          <span>Local-only · nothing leaves this device</span>
+          <span>Audio stored on this device</span>
           {info?.version && <span className="sidebar__version">v{info.version}</span>}
         </div>
       </aside>

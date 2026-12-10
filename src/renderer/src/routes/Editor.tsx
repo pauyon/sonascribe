@@ -251,10 +251,6 @@ export default function Editor(): React.JSX.Element {
   const speakerBusy = recording.speakerStatus === 'queued' || recording.speakerStatus === 'detecting'
 
   const overflowGroups: OverflowMenuItem[][] = [
-    // Edit — the one action used almost every time, so it leads.
-    recording.sourcePath
-      ? [{ icon: 'edit', label: 'Edit', onClick: () => navigate(`/recordings/${recording.id}/edit`) }]
-      : [],
     // Processing: (re-)transcribe, then detect speakers off that transcript.
     [
       ...(recording.sourcePath && (recording.transcriptStatus === 'none' || recording.transcriptStatus === 'failed')
@@ -384,16 +380,16 @@ export default function Editor(): React.JSX.Element {
                 ← Library
               </Link>
               {draftTitle === null ? (
-                <h1
-                  className="page__title-editable"
-                  onClick={() => setDraftTitle(recording.title)}
-                  title="Click to rename"
-                >
-                  {recording.title}
-                </h1>
+                <div className="page__title-row">
+                  <h1>{recording.title}</h1>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDraftTitle(recording.title)} aria-label="Rename recording">
+                    Rename
+                  </button>
+                </div>
               ) : (
                 <input
                   className="input input--title"
+                  aria-label="Recording title"
                   value={draftTitle}
                   autoFocus
                   onChange={(e) => setDraftTitle(e.target.value)}
@@ -411,6 +407,11 @@ export default function Editor(): React.JSX.Element {
             </div>
 
             <div className="page__actions">
+              {recording.sourcePath && (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => navigate(`/recordings/${recording.id}/edit`)}>
+                  Trim audio
+                </button>
+              )}
               {hasTranscript && (
                 <IconButton
                   icon="search"
@@ -496,6 +497,7 @@ export default function Editor(): React.JSX.Element {
               <Icon name="search" className="search-bar__icon" />
               <input
                 type="text"
+                aria-label="Search transcript"
                 className="input search-bar__input"
                 value={searchQuery}
                 autoFocus

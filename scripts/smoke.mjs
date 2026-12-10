@@ -999,7 +999,7 @@ await new Promise((r) => setTimeout(r, 800))
 
 const editorUi = await evaluate(client, `
   ({
-    title: document.querySelector('.page__title-editable')?.textContent ?? null,
+    title: document.querySelector('.page__title-row h1')?.textContent ?? null,
     pill: document.querySelector('.pill')?.textContent ?? null,
     buttons: [...document.querySelectorAll('.page__actions button, .page__footer button')].map((b) => b.textContent)
   })

@@ -37,6 +37,7 @@ export default function Trim(): React.JSX.Element {
   const [zoom, setZoom] = useState(MIN_ZOOM)
   const [viewportStartMs, setViewportStartMs] = useState(0)
   const [tool, setTool] = useState<'cut' | 'navigate'>('cut')
+  const [pendingCut, setPendingCut] = useState<Cut | null>(null)
 
   const playbackSrc = recording?.sourcePath ? sourceMediaUrl(recording.id) : null
   const audio = useAudio(playbackSrc)
@@ -189,6 +190,7 @@ export default function Trim(): React.JSX.Element {
     setActionError(null)
     try {
       await api.invoke('recordings:setCuts', { id: recording.id, cuts: next })
+      setPendingCut(null)
       refetch()
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
@@ -196,13 +198,10 @@ export default function Trim(): React.JSX.Element {
   }
 
   function addCut(windowStartMs: number, windowEndMs: number): void {
-    void setCuts([
-      ...cuts,
-      {
-        startMs: virtualToReal(viewportStartMs + windowStartMs, durationMs, cuts),
-        endMs: virtualToReal(viewportStartMs + windowEndMs, durationMs, cuts)
-      }
-    ])
+    setPendingCut({
+      startMs: virtualToReal(viewportStartMs + windowStartMs, durationMs, cuts),
+      endMs: virtualToReal(viewportStartMs + windowEndMs, durationMs, cuts)
+    })
   }
 
   function removeCut(index: number): void {
@@ -231,11 +230,10 @@ export default function Trim(): React.JSX.Element {
           <Link className="page__back" to={`/recordings/${recording.id}`}>
             ← {recording.title}
           </Link>
-          <h1>Edit</h1>
+          <h1>Trim audio</h1>
           <p className="page__subtitle">
-            Cut sections out of this recording. Drag across the waveform to select a
-            range, then it's cut immediately — undo any cut from the list below. Zoom
-            in for more precise edits. More editing tools may be added here over time.
+            Drag across the waveform to select audio to remove, then review and apply the cut.
+            Zoom in for more precise edits. You can restore cuts from the list below.
           </p>
         </div>
       </header>
@@ -289,7 +287,7 @@ export default function Trim(): React.JSX.Element {
                   tool === 'cut' ? 'btn btn--ghost icon-btn icon-btn--active' : 'btn btn--ghost icon-btn'
                 }
                 onClick={() => setTool('cut')}
-                aria-label="Cut tool: drag to select and cut a range"
+                aria-label="Cut tool: drag to select a range"
                 aria-pressed={tool === 'cut'}
                 title="Cut tool (C)"
               >
@@ -376,11 +374,23 @@ export default function Trim(): React.JSX.Element {
                 editable
                 tool={tool}
                 onSelectRange={addCut}
+                selectedRange={pendingCut ? {
+                  startMs: Math.max(0, realToVirtual(pendingCut.startMs, durationMs, cuts) - viewportStartMs),
+                  endMs: Math.min(viewportLengthMs, realToVirtual(pendingCut.endMs, durationMs, cuts) - viewportStartMs)
+                } : null}
                 onPan={panBy}
                 onZoom={zoomAt}
               />
             )}
           </div>
+
+          {pendingCut && (
+            <div className="trim__selection" role="status">
+              <span>Remove {formatDuration(pendingCut.startMs)}–{formatDuration(pendingCut.endMs)}?</span>
+              <button type="button" className="btn btn--danger btn--sm" onClick={() => void setCuts([...cuts, pendingCut])}>Apply cut</button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPendingCut(null)}>Cancel</button>
+            </div>
+          )}
 
           <WaveformMinimap
             peaks={compressed}

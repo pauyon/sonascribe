@@ -80,10 +80,16 @@ export default function ModelPicker({
   const byId = new Map<string, ModelStatus>((statuses ?? []).map((s) => [s.id, s]))
   const engine = settings && availableEngines.includes(settings.engine) ? settings.engine : availableEngines[0]
   const available = MODELS.filter((m) => availableEngines.includes(m.engine))
+  const installedCount = available.filter((m) => byId.get(m.id)?.installed).length
+  const selectedInstalled = available.some((m) =>
+    settings?.engine === m.engine && settings.modelId[m.engine] === m.id && byId.get(m.id)?.installed
+  )
 
   return (
     <div>
       {error && <div className="banner banner--error">{error}</div>}
+      {statuses && installedCount === 0 && <p className="settings-card__hint">Download a transcription model, then choose Use. Start with a smaller model for a quicker setup.</p>}
+      {statuses && settings && installedCount > 0 && !selectedInstalled && <p className="settings-card__hint">Choose Use on a downloaded model to enable transcription.</p>}
 
       <div className="models">
         {available.map((spec) => {
@@ -94,27 +100,11 @@ export default function ModelPicker({
           const partial = !status?.installed && (status?.bytesOnDisk ?? 0) > 0
 
           return (
-            <div key={spec.id} className={isSelected ? 'model model--selected' : 'model'}>
-              <input
-                type="radio"
-                className="model__radio"
-                name="transcription-model"
-                checked={isSelected}
-                onChange={() =>
-                  void actSettings(() =>
-                    api.invoke('transcription:setSettings', {
-                      engine: spec.engine,
-                      modelId: { [spec.engine]: spec.id }
-                    })
-                  )
-                }
-                aria-label={`Use ${spec.label}`}
-              />
-
+            <div key={spec.id} className={isSelected && status?.installed ? 'model model--selected' : 'model'}>
               <div className="model__main">
                 <div className="model__head">
                   <span className="model__name">{spec.label}</span>
-                  {status?.installed && <span className="pill">Downloaded</span>}
+                  {status?.installed && <span className="pill">{isSelected ? 'In use' : 'Downloaded'}</span>}
                   <span className="model__size">{formatBytes(spec.sizeBytes)}</span>
                 </div>
                 <p className="model__note">{spec.note}</p>
@@ -146,15 +136,23 @@ export default function ModelPicker({
 
               <div className="model__actions">
                 {status?.installed ? (
-                  <button
-                    type="button"
-                    className="model__trash"
-                    onClick={() => void actModels(() => api.invoke('models:delete', { modelId: spec.id }))}
-                    aria-label={`Remove ${spec.label}`}
-                    title="Remove this model"
-                  >
-                    <Icon name="trash" />
-                  </button>
+                  <>
+                    {!isSelected && (
+                      <button type="button" className="btn btn--sm" aria-label={`Use ${spec.label} for transcription`} onClick={() => void actSettings(() => api.invoke('transcription:setSettings', {
+                        engine: spec.engine,
+                        modelId: { [spec.engine]: spec.id }
+                      }))}>Use</button>
+                    )}
+                    <button
+                      type="button"
+                      className="model__trash"
+                      onClick={() => void actModels(() => api.invoke('models:delete', { modelId: spec.id }))}
+                      aria-label={`Remove ${spec.label}`}
+                      title="Remove this model"
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </>
                 ) : downloading ? (
                   <button
                     type="button"

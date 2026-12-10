@@ -59,7 +59,7 @@ export default function Settings(): React.JSX.Element {
         <div>
           <h1>Settings</h1>
           <p className="page__subtitle">
-            Where your recordings live, transcription models, and diagnostics
+            Storage, transcription, and knowledge base
           </p>
         </div>
       </header>
@@ -100,21 +100,7 @@ export default function Settings(): React.JSX.Element {
             <Icon name="chevronRight" className="settings-card__row-chevron" />
           </button>
 
-          <button type="button" className="settings-card__row settings-card__row--link" onClick={() => setShowLogs(true)}>
-            <span className="settings-card__row-icon">
-              <Icon name="transcribe" />
-            </span>
-            <span className="settings-card__row-label">View Logs</span>
-            <Icon name="chevronRight" className="settings-card__row-chevron" />
-          </button>
-          <button type="button" className="settings-card__row settings-card__row--link" onClick={() => void copyDiagnostics()}>
-            <span className="settings-card__row-icon"><Icon name="copy" /></span>
-            <span className="settings-card__row-label">Copy safe diagnostics</span>
-            <Icon name="chevronRight" className="settings-card__row-chevron" />
-          </button>
         </div>
-        {diagnosticStatus && <p className="settings-card__hint" role="status">{diagnosticStatus}</p>}
-
         <p className="settings-card__hint">
           Existing recordings are moved to the new folder — this can take a moment for a large
           library, and recording must be stopped first.
@@ -147,6 +133,23 @@ export default function Settings(): React.JSX.Element {
       <div className="settings-section">
         <h2 className="settings-section__title">Knowledge Base</h2>
         <KnowledgeBaseSettings />
+      </div>
+
+      <div className="settings-section">
+        <h2 className="settings-section__title">Help &amp; diagnostics</h2>
+        <div className="settings-card">
+          <button type="button" className="settings-card__row settings-card__row--link" onClick={() => setShowLogs(true)}>
+            <span className="settings-card__row-icon"><Icon name="transcribe" /></span>
+            <span className="settings-card__row-label">View logs</span>
+            <Icon name="chevronRight" className="settings-card__row-chevron" />
+          </button>
+          <button type="button" className="settings-card__row settings-card__row--link" onClick={() => void copyDiagnostics()}>
+            <span className="settings-card__row-icon"><Icon name="copy" /></span>
+            <span className="settings-card__row-label">Copy safe diagnostics</span>
+            <Icon name="chevronRight" className="settings-card__row-chevron" />
+          </button>
+        </div>
+        {diagnosticStatus && <p className="settings-card__hint" role="status">{diagnosticStatus}</p>}
       </div>
 
       {showLogs && <LogViewer onClose={() => setShowLogs(false)} />}

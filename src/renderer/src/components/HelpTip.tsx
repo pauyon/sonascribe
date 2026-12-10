@@ -6,13 +6,16 @@
  * explanation deserves the app's own surface/radius/shadow treatment, not
  * whatever the OS renders for a title tooltip.
  */
+import { useId } from 'react'
+
 export default function HelpTip({ text }: { text: string }): React.JSX.Element {
+  const tooltipId = useId()
   return (
     <span className="help-tip">
-      <button type="button" className="help-tip__icon" aria-label="More info">
+      <button type="button" className="help-tip__icon" aria-label="More info" aria-describedby={tooltipId}>
         ?
       </button>
-      <span className="help-tip__bubble" role="tooltip">
+      <span id={tooltipId} className="help-tip__bubble" role="tooltip">
         {text}
       </span>
     </span>

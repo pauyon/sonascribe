@@ -1279,6 +1279,8 @@ export default function Record(): React.JSX.Element {
               </label>
               {systemNote && <p className="recorder__fine recorder__fine--warn">{systemNote}</p>}
 
+              <details className="recorder__advanced">
+                <summary>More recording options</summary>
               <div className="recorder__group">
                 <span className="recorder__group-label">Audio processing</span>
 
@@ -1331,6 +1333,7 @@ export default function Record(): React.JSX.Element {
                   <HelpTip text="While recording, minimizing this window opens a small always-on-top controls window — pause/resume, stop & save, discard. This is the only way to reach it; leave it unticked and minimizing behaves normally. Closing that window brings this one back." />
                 </div>
               </div>
+              </details>
             </div>
           </div>
         )}

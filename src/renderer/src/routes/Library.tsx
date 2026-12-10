@@ -4,6 +4,7 @@ import type { ImportProgress, Recording } from '@shared/types'
 import { SUPPORTED_MEDIA_EXTENSIONS } from '@shared/types'
 import { api, useEvent, useQuery } from '../lib/api'
 import RecordingCard from '../components/RecordingCard'
+import ConfirmDialog from '../components/ConfirmDialog'
 import OverflowMenu, { type OverflowMenuItem } from '../components/OverflowMenu'
 
 export default function Library(): React.JSX.Element {
@@ -21,6 +22,7 @@ export default function Library(): React.JSX.Element {
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [cardActionError, setCardActionError] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   /** Result of the last library-wide bundle export/import — a success summary, not an error. */
   const [bundleNotice, setBundleNotice] = useState<string | null>(null)
   // Drag events fire for every child element; a counter avoids the highlight
@@ -126,6 +128,7 @@ export default function Library(): React.JSX.Element {
   }
 
   const recordings: Recording[] = data ?? []
+  const deletingRecording = recordings.find((recording) => recording.id === deletingId)
   const ffmpegMissing = info != null && !info.ffmpegAvailable
 
   return (
@@ -223,9 +226,7 @@ export default function Library(): React.JSX.Element {
                 await api.invoke('recordings:rename', { id, title })
                 refetch()
               }}
-              onDelete={(id) => {
-                void api.invoke('recordings:delete', { id }).then(refetch)
-              }}
+              onDelete={setDeletingId}
               onTranscribe={(id) => void cardAction(() => api.invoke('transcript:start', { recordingId: id }))}
               onExportTranscript={(id) =>
                 void cardAction(() => api.invoke('transcript:export', { recordingId: id, format: 'txt' }))
@@ -248,6 +249,21 @@ export default function Library(): React.JSX.Element {
       )}
 
       {dragging && <div className="dropzone">Drop to import</div>}
+      {deletingRecording && (
+        <ConfirmDialog
+          title={`Delete ${deletingRecording.title}?`}
+          message="The recording, transcript, cuts, and markers will be permanently removed."
+          confirmLabel="Delete permanently"
+          onConfirm={() => {
+            setDeletingId(null)
+            void cardAction(async () => {
+              await api.invoke('recordings:delete', { id: deletingRecording.id })
+              refetch()
+            })
+          }}
+          onCancel={() => setDeletingId(null)}
+        />
+      )}
     </div>
   )
 }

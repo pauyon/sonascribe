@@ -729,7 +729,7 @@ body {
 .banner--error {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .banner--warning {
@@ -948,7 +948,7 @@ body {
   font-size: var(--fs-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -1019,6 +1019,22 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
 }
+
+.trim__selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+}
+
+.trim__selection > span { margin-right: auto; }
+
+.ask__setup .btn { text-decoration: none; }
 
 .trim__toolbar-group {
   display: flex;
@@ -1169,13 +1185,11 @@ body {
   background: var(--accent-soft);
 }
 
-.model__radio {
-  flex-shrink: 0;
-  margin: 3px 0 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.model--selected .model__note,
+.model--selected .model__size,
+.model--selected .model__lang,
+.model--selected .rating__label {
+  color: var(--text);
 }
 
 .model__trash {
@@ -1737,8 +1751,8 @@ body {
 }
 
 .help-tip__icon {
-  width: 15px;
-  height: 15px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   background: var(--bg-hover);
@@ -1759,10 +1773,11 @@ body {
    floating-panel look, not a one-off. */
 .help-tip__bubble {
   position: absolute;
-  left: 0;
+  right: 0;
   top: calc(100% + 6px);
   z-index: 25;
   width: 260px;
+  max-width: calc(100vw - 24px);
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1802,6 +1817,10 @@ body {
 .utterance--active {
   border-left-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.utterance--active .utterance__time {
+  color: var(--text);
 }
 
 .utterance__time {
@@ -2440,6 +2459,20 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+
+.recorder__advanced {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.recorder__advanced > summary {
+  color: var(--accent-text);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recorder__advanced[open] > .recorder__group { margin-top: 14px; }
 
 .recorder__group-label {
   font-size: var(--fs-caption);
@@ -3723,7 +3756,7 @@ button.settings-card__row--link:hover {
 }
 
 .sidebar__version {
-  opacity: 0.6;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4116,6 +4149,30 @@ select {
   color: var(--text);
 }
 
+.rec__title-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rec__title-link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.page__title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page__title-row h1 { margin: 0; }
+
 .rec__title-input {
   font-size: var(--fs-h3);
   font-weight: 600;
@@ -4496,6 +4553,14 @@ label.toolbar__toggle {
    playhead. The current word is marked by a background as well as weight, so it
    is findable without depending on colour. */
 .word {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
   cursor: pointer;
   border-radius: var(--r-xs);
   transition: background 90ms ease, color 90ms ease;
@@ -4837,8 +4902,7 @@ label.toolbar__toggle {
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
   background: var(--bg-raised);
-  opacity: 0;
-  transition: opacity 0.1s;
+  opacity: 1;
 }
 
 .utterance:hover .utterance__actions,
@@ -4851,7 +4915,11 @@ label.toolbar__toggle {
    text" trigger inside it — accent on hover rather than danger, since
    correcting a line isn't a destructive action. */
 .utterance__edit-btn {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
   background: none;
   border: none;
   padding: 3px;
@@ -4859,6 +4927,8 @@ label.toolbar__toggle {
   color: var(--text-muted);
   cursor: pointer;
   border-radius: var(--r-sm);
+  gap: 4px;
+  font-size: var(--fs-caption);
 }
 
 .utterance__edit-btn svg {
