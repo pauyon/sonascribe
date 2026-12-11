@@ -16,6 +16,13 @@ import { buildAskMessages } from './ask-prompt'
 /** How many retrieved excerpts to ground an answer in — matches what `searchChunks` already caps to. */
 const MAX_EXCERPTS = 5
 
+/**
+ * Ceiling on the generated answer. Paired with the brevity instruction in
+ * `ask-prompt.ts` — the cap alone would cut a long answer off mid-sentence,
+ * so the prompt has to aim below it rather than be stopped at it.
+ */
+const ANSWER_MAX_TOKENS = 400
+
 export class AskConfigError extends Error {}
 
 /** Answers a question, grounded in one recording's transcript (`recordingId` given) or the whole library. */
@@ -40,7 +47,7 @@ export async function answerQuestion(question: string, recordingId?: string, sig
   }
 
   const messages = buildAskMessages(trimmed, excerpts)
-  const answer = await chat(messages, chatModel, signal)
+  const answer = await chat(messages, chatModel, signal, { maxTokens: ANSWER_MAX_TOKENS })
 
   const citations: AskCitation[] = excerpts.map((e) => ({
     recordingId: e.recordingId,

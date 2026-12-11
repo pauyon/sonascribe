@@ -232,7 +232,7 @@ async function embed(texts: string[], model: string, prefix: string, signal?: Ab
   const res = await fetch(`${baseUrl}/api/embed`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, input: texts.map((text) => prefix + text) }),
+    body: JSON.stringify({ model, input: texts.map((text) => prefix + text), keep_alive: KEEP_ALIVE }),
     signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
   if (!res.ok) {
@@ -281,7 +281,26 @@ export interface ChatOptions {
   format?: unknown
   /** Omitted by Ask; notes pin it to 0 so repeat generations are comparable. */
   temperature?: number
+  /**
+   * Hard ceiling on tokens generated. Generation time scales with tokens
+   * produced, so this is the most direct latency control — but it truncates
+   * rather than shortens, so only set it alongside a prompt asking for a
+   * brief answer. Never set it on a request using `format`: a cut-off
+   * response is invalid JSON.
+   */
+  maxTokens?: number
 }
+
+/**
+ * How long Ollama keeps a model in memory after a request. Its own default
+ * is 5 minutes — shorter than the gap between two questions in a normal
+ * session, and reloading the chat model was measured at ~68s in
+ * docs/benchmarks/notes-spike.md, far more than answering itself costs.
+ *
+ * The tradeoff is real: this holds several GB resident for the duration.
+ * Fifteen minutes covers a working session without pinning memory all day.
+ */
+const KEEP_ALIVE = '15m'
 
 /** One-shot (non-streaming) chat completion — see the plan's Verification note on why token streaming is deferred. */
 export async function chat(
@@ -301,8 +320,16 @@ export async function chat(
       model,
       messages,
       stream: false,
+      keep_alive: KEEP_ALIVE,
       ...(options?.format === undefined ? {} : { format: options.format }),
-      ...(options?.temperature === undefined ? {} : { options: { temperature: options.temperature } })
+      ...(options?.temperature === undefined && options?.maxTokens === undefined
+        ? {}
+        : {
+            options: {
+              ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+              ...(options.maxTokens === undefined ? {} : { num_predict: options.maxTokens })
+            }
+          })
     }),
     signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
