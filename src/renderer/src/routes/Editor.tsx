@@ -22,6 +22,9 @@ import MarkerChips from '../components/MarkerChips'
 import SpeakerChips from '../components/SpeakerChips'
 import TranscriptPanel from '../components/TranscriptPanel'
 import AskPanel from '../components/AskPanel'
+import NotesPanel from '../components/NotesPanel'
+import { countTranscriptWords, MIN_TRANSCRIPT_WORDS } from '@shared/notes'
+import { useNotes } from '../lib/useNotes'
 import OverflowMenu, { type OverflowMenuItem } from '../components/OverflowMenu'
 import ProgressBar from '../components/ProgressBar'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -45,6 +48,9 @@ export default function Editor(): React.JSX.Element {
   const location = useLocation()
   const { data: recording, error, loading, refetch } = useQuery('recordings:get', { id })
   const { data: transcriptionSettings } = useQuery('transcription:getSettings')
+  const { data: ragSettings } = useQuery('rag:getSettings')
+  const notes = useNotes(id)
+  const [contentTab, setContentTab] = useState<'summary' | 'transcript'>('summary')
 
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -371,6 +377,11 @@ export default function Editor(): React.JSX.Element {
   }
 
   const railOpen = playbackSrc && (showMarkerChips || showSpeakerChips)
+  /** Summaries only exist for a transcript long enough to be worth one. */
+  const summaryAvailable =
+    recording?.transcriptStatus === 'ready' &&
+    Boolean(transcript.utterances) &&
+    countTranscriptWords(transcript.utterances ?? []) >= MIN_TRANSCRIPT_WORDS
 
   return (
     <div
@@ -621,7 +632,53 @@ export default function Editor(): React.JSX.Element {
               </div>
             )}
 
+            {summaryAvailable && (
+              <div className="content-tabs" role="tablist" aria-label="Recording content">
+                <button
+                  type="button"
+                  role="tab"
+                  className="content-tab"
+                  aria-selected={contentTab === 'summary'}
+                  onClick={() => setContentTab('summary')}
+                >
+                  Summary
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="content-tab"
+                  aria-selected={contentTab === 'transcript'}
+                  onClick={() => setContentTab('transcript')}
+                >
+                  Transcript
+                </button>
+              </div>
+            )}
+
+            {summaryAvailable && (
+              <div role="tabpanel" hidden={contentTab !== 'summary'}>
+                <NotesPanel
+                  state={notes.state}
+                  progress={notes.progress}
+                  generating={notes.generating}
+                  error={notes.error}
+                  canGenerate={Boolean(ragSettings?.chatModel)}
+                  onGenerate={() => void notes.generate()}
+                  onCancel={() => void notes.cancel()}
+                  onSeek={(ms) => {
+                    // Jumping from a key point is a request to hear it, so take
+                    // the user to the words as well as the moment.
+                    setContentTab('transcript')
+                    audio.seek(ms)
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Hidden rather than unmounted: switching tabs must not discard a
+                half-finished transcript edit, a speaker filter or a search. */}
             {recording.transcriptStatus === 'ready' && transcript.utterances && (
+              <div role="tabpanel" hidden={summaryAvailable && contentTab !== 'transcript'}>
               <TranscriptPanel
                 utterances={visibleUtterances}
                 currentMs={audio.currentMs}
@@ -636,6 +693,7 @@ export default function Editor(): React.JSX.Element {
                 hideFillerWords={hideFillerWords}
                 isolatedSpeakerName={speakerFilter ? (speakers.speakers.find((s) => s.id === speakerFilter)?.displayName ?? null) : null}
               />
+              </div>
             )}
           </>
         )}

@@ -27,7 +27,8 @@ const KEYS = {
   modelIdForEngine: (engine: AsrEngine): string => `transcription.modelId.${engine}`,
   ragEmbeddingModel: 'rag.embeddingModel',
   ragChatModel: 'rag.chatModel',
-  ragServerUrl: 'rag.serverUrl'
+  ragServerUrl: 'rag.serverUrl',
+  autoNotes: 'notes.auto'
 } as const
 
 function get(key: string): string | null {
@@ -281,6 +282,19 @@ export function setRagChatModel(model: string): void {
   set(KEYS.ragChatModel, model)
 }
 
+/**
+ * Defaults to on: a summary nobody asked for is the point of the feature, and
+ * it costs nothing when no chat model is configured, because generation is
+ * skipped entirely in that case.
+ */
+export function getAutoNotes(): boolean {
+  return get(KEYS.autoNotes) !== '0'
+}
+
+export function setAutoNotes(enabled: boolean): void {
+  set(KEYS.autoNotes, enabled ? '1' : '0')
+}
+
 /** Base URL of the Ollama server. Editable so a Docker/LAN Ollama install works too, not just localhost. */
 export function getRagServerUrl(): string {
   return get(KEYS.ragServerUrl) || DEFAULT_OLLAMA_SERVER_URL
@@ -326,6 +340,7 @@ export function getRagSettings(): RagSettings {
   return {
     embeddingModel: getRagEmbeddingModel(),
     chatModel: getRagChatModel(),
-    serverUrl: getRagServerUrl() || DEFAULT_OLLAMA_SERVER_URL
+    serverUrl: getRagServerUrl() || DEFAULT_OLLAMA_SERVER_URL,
+    autoNotes: getAutoNotes()
   }
 }

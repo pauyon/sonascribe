@@ -266,16 +266,44 @@ export interface ChatMessage {
   content: string
 }
 
+/**
+ * The largest single message this client will send. Ollama has no documented
+ * ceiling, but an unbounded request is a hang waiting to happen; notes split
+ * a long transcript into sections precisely to stay under this.
+ */
+export const MAX_MESSAGE_CHARS = 100_000
+
+export interface ChatOptions {
+  /**
+   * A JSON schema Ollama constrains the response to. Notes rely on this;
+   * Ask deliberately does not pass it, so its free-text contract is unchanged.
+   */
+  format?: unknown
+  /** Omitted by Ask; notes pin it to 0 so repeat generations are comparable. */
+  temperature?: number
+}
+
 /** One-shot (non-streaming) chat completion — see the plan's Verification note on why token streaming is deferred. */
-export async function chat(messages: ChatMessage[], model: string, signal?: AbortSignal): Promise<string> {
-  if (messages.some((message) => message.content.length > 100_000)) {
-    throw new OllamaError('Ask request is too large')
+export async function chat(
+  messages: ChatMessage[],
+  model: string,
+  signal?: AbortSignal,
+  options?: ChatOptions
+): Promise<string> {
+  if (messages.some((message) => message.content.length > MAX_MESSAGE_CHARS)) {
+    throw new OllamaError(`Request is too large — over ${MAX_MESSAGE_CHARS} characters in one message`)
   }
   const baseUrl = getRagServerUrl()
   const res = await fetch(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, stream: false }),
+    body: JSON.stringify({
+      model,
+      messages,
+      stream: false,
+      ...(options?.format === undefined ? {} : { format: options.format }),
+      ...(options?.temperature === undefined ? {} : { options: { temperature: options.temperature } })
+    }),
     signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
   })
   if (!res.ok) {

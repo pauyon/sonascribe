@@ -13,6 +13,7 @@ import {
   resetInterruptedSpeakerDetections,
   resetInterruptedTranscriptions
 } from './db/repair-paths'
+import { resolveInterruptedNotes } from './db/notes'
 import { sweepOrphanedChunks } from './services/audio-chunks'
 import { cancelAllTranscriptions } from './services/jobs'
 import { cancelAllSpeakerDetections } from './services/speaker-jobs'
@@ -169,6 +170,10 @@ if (!app.requestSingleInstanceLock()) {
     await resetInterruptedRecordings()
     resetInterruptedTranscriptions()
     resetInterruptedSpeakerDetections()
+    // A 'generating' notes row means the app died mid-job. Reset it to
+    // something retryable; never resume, because reopening the app is not a
+    // reason to start a multi-minute local inference.
+    resolveInterruptedNotes()
     // Reclaim scratch chunk WAVs left by a transcription killed mid-run.
     void sweepOrphanedChunks()
     registerMediaProtocolHandler()
