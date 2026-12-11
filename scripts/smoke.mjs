@@ -1039,11 +1039,18 @@ check('reveal-in-folder and delete controls are present',
 
 // ---- Knowledge Base: real main-process HTTP client against a loopback mock ----
 let chatMode = 'valid'
+let chatCalls = 0
+/** What the notes mode returns as the model's JSON answer. */
+let notesReply = ''
 const ollamaMock = createServer((request, response) => {
   response.setHeader('Content-Type', 'application/json')
   if (request.url === '/api/embed') return response.end(json({ embeddings: [[1, 0]] }))
   if (request.url === '/api/chat') {
+    chatCalls++
     if (chatMode === 'hang') return
+    if (chatMode === 'notes') {
+      return response.end(json({ message: { role: 'assistant', content: notesReply } }))
+    }
     return response.end(chatMode === 'malformed'
       ? json({ message: {} })
       : json({ message: { role: 'assistant', content: 'The fixture says hello.' } }))
@@ -1094,9 +1101,100 @@ const oversizedAsk = await evaluate(client, `window.api.invoke('ask:ask', {
   requestId: 'smoke-oversized', question: 'X'.repeat(8001), recordingId: ${json(tone.id)}
 }).then(() => 'RESOLVED').catch((e) => 'REJECTED: ' + e.message)`)
 check('Ask rejects oversized questions', String(oversizedAsk).includes('too long'))
+
+// ---- Recording notes: the same loopback mock, standing in for the chat model ----
+// A transcript long enough to clear MIN_TRANSCRIPT_WORDS, with a sentence the
+// fixture can quote back verbatim so quote resolution has something real to find.
+const QUOTED = 'the fixture transcript records a long and deliberate sentence'
+const notesDb = new DatabaseSync(join(info.userDataPath, 'sonascribe.db'))
+notesDb.exec('PRAGMA busy_timeout = 10000')
+const insertUtterance = notesDb.prepare(
+  `INSERT INTO utterances (id, recording_id, start_ms, end_ms, text, confidence) VALUES (?, ?, ?, ?, ?, ?)`)
+insertUtterance.run(randomUUID(), tone.id, 0, 4000, QUOTED, 1)
+for (let i = 0; i < 6; i++) {
+  insertUtterance.run(randomUUID(), tone.id, 4000 + i * 1000, 5000 + i * 1000,
+    `filler line number ${i} adding words to clear the summary floor`, 1)
+}
+notesDb.close()
+
+const blankNotes = await evaluate(client,
+  `window.api.invoke('notes:get', { recordingId: ${json(tone.id)} })`)
+check('a recording with no notes reports none', blankNotes?.status === 'none' && blankNotes.notes === null,
+  json(blankNotes))
+
+// One real quote and one the transcript never contained: the fabricated point
+// must be dropped rather than shown with no anchor.
+chatMode = 'notes'
+notesReply = json({
+  summary: 'The fixture transcript was summarized.',
+  keyPoints: [
+    { point: 'A real quote resolves to a timestamp.', quote: QUOTED },
+    { point: 'An invented quote is dropped.', quote: 'this sentence was never spoken anywhere at all' }
+  ]
+})
+await evaluate(client, `window.api.invoke('notes:generate', { recordingId: ${json(tone.id)} })`)
+let notesState = null
+for (let attempt = 0; attempt < 60; attempt++) {
+  notesState = await evaluate(client,
+    `window.api.invoke('notes:get', { recordingId: ${json(tone.id)} })`)
+  if (notesState?.status === 'ready' || notesState?.status === 'failed') break
+  await new Promise((resolve) => setTimeout(resolve, 250))
+}
+check('notes:generate produces a saved summary',
+  notesState?.status === 'ready' && notesState.notes?.summary === 'The fixture transcript was summarized.',
+  json(notesState?.status === 'ready' ? notesState.notes?.summary : notesState))
+check('a key point whose quote is not in the transcript is dropped',
+  notesState?.notes?.keyPoints?.length === 1 &&
+  notesState.notes.keyPoints[0].point === 'A real quote resolves to a timestamp.',
+  json(notesState?.notes?.keyPoints))
+check('a surviving key point carries a resolved time range',
+  notesState?.notes?.keyPoints?.[0]?.startMs === 0 && notesState.notes.keyPoints[0].endMs === 4000,
+  json(notesState?.notes?.keyPoints?.[0]))
+
+// The point of storing them: reopening a recording must not re-run the model.
+const callsBeforeReread = chatCalls
+const reread = await evaluate(client,
+  `window.api.invoke('notes:get', { recordingId: ${json(tone.id)} })`)
+check('saved notes are returned without calling the model again',
+  chatCalls === callsBeforeReread && reread?.notes?.summary === notesState?.notes?.summary,
+  `chat calls ${callsBeforeReread} -> ${chatCalls}`)
+
+chatMode = 'hang'
+await evaluate(client, `window.api.invoke('notes:generate', { recordingId: ${json(tone.id)} })`)
+await new Promise((resolve) => setTimeout(resolve, 400))
+const cancelNotesStarted = Date.now()
+await evaluate(client, `window.api.invoke('notes:cancel', { recordingId: ${json(tone.id)} })`)
+let afterCancel = null
+for (let attempt = 0; attempt < 40; attempt++) {
+  afterCancel = await evaluate(client,
+    `window.api.invoke('notes:get', { recordingId: ${json(tone.id)} })`)
+  if (afterCancel?.status !== 'generating') break
+  await new Promise((resolve) => setTimeout(resolve, 250))
+}
+check('notes:cancel stops a hung generation and keeps the saved notes',
+  afterCancel?.status !== 'generating' && afterCancel?.notes?.summary === notesState?.notes?.summary &&
+  Date.now() - cancelNotesStarted < 12000,
+  json({ status: afterCancel?.status, ms: Date.now() - cancelNotesStarted }))
+
+chatMode = 'valid'
 await evaluate(client, `window.api.invoke('rag:setSettings', {
   embeddingModel: '', chatModel: '', serverUrl: 'http://127.0.0.1:11434'
 })`)
+
+// With no chat model configured there is nothing to generate with, and the
+// failure has to say so rather than looking like a broken run.
+await evaluate(client, `window.api.invoke('notes:generate', { recordingId: ${json(tone.id)} })`)
+let noModel = null
+for (let attempt = 0; attempt < 40; attempt++) {
+  noModel = await evaluate(client,
+    `window.api.invoke('notes:get', { recordingId: ${json(tone.id)} })`)
+  if (noModel?.status === 'failed') break
+  await new Promise((resolve) => setTimeout(resolve, 250))
+}
+check('generating with no chat model fails with a setup message',
+  noModel?.status === 'failed' && String(noModel.error).includes('chat model'),
+  json({ status: noModel?.status, error: noModel?.error }))
+
 ollamaMock.close()
 
 // Hand-correcting a word must keep its playback timing: the Editor's

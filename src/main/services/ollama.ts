@@ -289,6 +289,13 @@ export interface ChatOptions {
    * response is invalid JSON.
    */
   maxTokens?: number
+  /**
+   * Overrides `REQUEST_TIMEOUT_MS` for this call. That default is sized for
+   * Ask, where somebody is watching a spinner. A background job that already
+   * has its own cancellation wants a far longer budget — see
+   * `notes-jobs.ts`.
+   */
+  timeoutMs?: number
 }
 
 /**
@@ -331,7 +338,18 @@ export async function chat(
             }
           })
     }),
-    signal: requestSignal(REQUEST_TIMEOUT_MS, signal)
+    signal: requestSignal(options?.timeoutMs ?? REQUEST_TIMEOUT_MS, signal)
+  }).catch((err: unknown) => {
+    // A timeout surfaces as a bare "operation was aborted" otherwise, which
+    // tells the user nothing about what to do. A caller's own abort keeps its
+    // original error so cancellation still reads as cancellation.
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new OllamaError(
+        `${model} did not answer within ${Math.round((options?.timeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)}s. ` +
+          'It may be loading, or too large for this machine — try a smaller model in Settings → Knowledge Base.'
+      )
+    }
+    throw err
   })
   if (!res.ok) {
     throw new OllamaError(await errorMessage(res, 'Chat request failed'))
