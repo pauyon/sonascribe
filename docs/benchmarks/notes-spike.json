@@ -1,0 +1,159 @@
+{
+  "generatedAt": "2026-12-11T01:37:12.213Z",
+  "model": "llama3.2:3b",
+  "server": "http://127.0.0.1:11434",
+  "source": ".smoke-cache/librispeech/hard-speaker-90.trans.txt",
+  "utterances": 122,
+  "totalChars": 13506,
+  "chatCharCap": 100000,
+  "sections": 3,
+  "sectionChars": 6000,
+  "peakOllamaRssMb": 4529,
+  "averages": {
+    "elapsedMs": 41505,
+    "validJsonRate": 1,
+    "quoteMatchRate": 0
+  },
+  "runs": [
+    {
+      "run": 1,
+      "elapsedMs": 40758,
+      "jsonOk": 4,
+      "jsonBad": 0,
+      "validJsonRate": 1,
+      "claims": 8,
+      "quoteMatchRate": 0,
+      "verified": 0,
+      "wrongRef": 7,
+      "partial": 1,
+      "invented": 0,
+      "reduceChars": 1530,
+      "verdicts": [
+        {
+          "verdict": "wrongRef",
+          "ref": "u15 RESOLVE ON RAVISHING LEOCADIA AND TO CARRY THAT DESIGN INTO EFFECT WAS THE WORK OF A MOMENT FOR GENERAL SERVICE THEREFORE REQUIRING NO SPECIAL EFFORT THE NUMERICAL STRENGTH OF THE FACTIONS WAS ABOUT EQUAL WHILE ON EXTRAORDINARY OCCASIONS THE TWO THOUSAND BORDER RUFFIAN RESERVE LYING A LITTLE FARTHER BACK FROM THE STATE LINE COULD AT ANY TIME EASILY TURN THE SCALE",
+          "point": "Hawkeye Ucas and his companions are discussing their plan to rescue Lecadia from Rodolfo.",
+          "quote": "RESOLVE ON RAVISHING LEOCADIA AND TO CARRY THAT DESIGN INTO EFFECT WAS THE WORK OF A MOMENT FOR GENERAL SERVICE THEREFORE REQUIRING NO SPECIAL EFFORT THE NUMERI"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u42 STRONGHOLD TOWNS LIKE LEAVENWORTH BRANDED AS ABOLITIONISM DECLARED TO BE HOSTILITY TO THE PUBLIC WELFARE AND PUNISHED WITH PROSCRIPTION PERSONAL VIOLENCE EXPULSION AND FREQUENTLY DEATH",
+          "point": "The scene also mentions the Civil War in Kansas and the harsh treatment of abolitionists.",
+          "quote": "STRONGHOLD TOWNS LIKE LEAVENWORTH BRANDED AS ABOLITIONISM DECLARED TO BE HOSTILITY TO THE PUBLIC WELFARE AND PUNISHED WITH PROSCRIPTION PERSONAL VIOLENCE EXPULS"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u55",
+          "point": "The governor's men are discussing the plan to execute Leocadi, but the bear, Rodolfo, is hesitant to obey.",
+          "quote": "SHE SAW THAT THE BED WAS GILDED AND / SO RICH THAT IT SEEMED THAT OF A PRINCE RATHER THAN OF A PRIVATE GENTLEMAN IT WAS IN FACT THE / BEST WEAPON OF ITS DAY"
+        },
+        {
+          "verdict": "partial",
+          "ref": "u68",
+          "point": "The governor is considering using federal troops to enforce the laws in Kansas.",
+          "quote": "HE WAS ALSO EAGER TO SECURE THE HELP OF FEDERAL TROOPS"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u74",
+          "point": "Leocadi's father is trying to comfort her and her mother, and they are discussing the plan to keep Leocadi safe.",
+          "quote": "MY CHILD REPLIED HER FATHER IF YOUR PLAN WERE NOT LIABLE TO BE FRUSTRATED BY ORDINARY CUNNING BUT NO DOUBT / THIS IMAGE HAS BEEN ALREADY MISSED BY ITS OWNER AND"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u117 FAINTING GIRL BEFORE YOU IS YOUR DAUGHTER AND THAT BOY IS YOUR GRANDSON",
+          "point": "David's mother reveals that he is the father of Dona Estafania's daughter, Leocadia.",
+          "quote": "BEFORE YOU IS YOUR DAUGHTER AND THAT BOY IS YOUR GRANDSON"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u118 YOUR BEING A NON COMPOSSER WILL PROTECT YOU",
+          "point": "The authorities have been pursuing David, and he has been in danger.",
+          "quote": "YOUR BEING A NON COMPOSSER WILL PROTECT YOU AND YOU'LL THEN HAVE A GOOD REASON TO EXPECT TO DIE IN YOUR BED"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u122 VENGEANCE REFUSED TO YIELD",
+          "point": "The spirit of vengeance refuses to yield, indicating a continued pursuit.",
+          "quote": "VENGEANCE REFUSED TO YIELD"
+        }
+      ],
+      "finalSummary": "The recording describes a complex scenario involving a rescue plan, a prison cell, and a reunion with family members. The scenes are intertwined with the Civil War in Kansas and the harsh treatment of abolitionists.",
+      "finalKeyPoints": [
+        "Hawkeye Ucas and his companions plan to rescue Lecadia from Rodolfo, aware of the danger and numerical strength of the factions.",
+        "Leocadi is being held in a prison cell by the governor, Uncas, and her father tries to comfort her as they discuss a plan to keep her safe.",
+        "David's family reunites, and his mother reveals that he is the father of Dona Estafania's daughter, Leocadia."
+      ]
+    },
+    {
+      "run": 2,
+      "elapsedMs": 42251,
+      "jsonOk": 4,
+      "jsonBad": 0,
+      "validJsonRate": 1,
+      "claims": 8,
+      "quoteMatchRate": 0,
+      "verified": 0,
+      "wrongRef": 7,
+      "partial": 1,
+      "invented": 0,
+      "reduceChars": 1530,
+      "verdicts": [
+        {
+          "verdict": "wrongRef",
+          "ref": "u15 RESOLVE ON RAVISHING LEOCADIA AND TO CARRY THAT DESIGN INTO EFFECT WAS THE WORK OF A MOMENT FOR GENERAL SERVICE THEREFORE REQUIRING NO SPECIAL EFFORT THE NUMERICAL STRENGTH OF THE FACTIONS WAS ABOUT EQUAL WHILE ON EXTRAORDINARY OCCASIONS THE TWO THOUSAND BORDER RUFFIAN RESERVE LYING A LITTLE FARTHER BACK FROM THE STATE LINE COULD AT ANY TIME EASILY TURN THE SCALE",
+          "point": "Hawkeye Ucas and his companions are discussing their plan to rescue Lecadia from Rodolfo.",
+          "quote": "RESOLVE ON RAVISHING LEOCADIA AND TO CARRY THAT DESIGN INTO EFFECT WAS THE WORK OF A MOMENT FOR GENERAL SERVICE THEREFORE REQUIRING NO SPECIAL EFFORT THE NUMERI"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u42 STRONGHOLD TOWNS LIKE LEAVENWORTH BRANDED AS ABOLITIONISM DECLARED TO BE HOSTILITY TO THE PUBLIC WELFARE AND PUNISHED WITH PROSCRIPTION PERSONAL VIOLENCE EXPULSION AND FREQUENTLY DEATH",
+          "point": "The scene also mentions the Civil War in Kansas and the harsh treatment of abolitionists.",
+          "quote": "STRONGHOLD TOWNS LIKE LEAVENWORTH BRANDED AS ABOLITIONISM DECLARED TO BE HOSTILITY TO THE PUBLIC WELFARE AND PUNISHED WITH PROSCRIPTION PERSONAL VIOLENCE EXPULS"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u55",
+          "point": "The governor's men are discussing the plan to execute Leocadi, but the bear, Rodolfo, is hesitant to obey.",
+          "quote": "SHE SAW THAT THE BED WAS GILDED AND / SO RICH THAT IT SEEMED THAT OF A PRINCE RATHER THAN OF A PRIVATE GENTLEMAN IT WAS IN FACT THE / BEST WEAPON OF ITS DAY"
+        },
+        {
+          "verdict": "partial",
+          "ref": "u68",
+          "point": "The governor is considering using federal troops to enforce the laws in Kansas.",
+          "quote": "HE WAS ALSO EAGER TO SECURE THE HELP OF FEDERAL TROOPS"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u74",
+          "point": "Leocadi's father is trying to comfort her and her mother, and they are discussing the plan to keep Leocadi safe.",
+          "quote": "MY CHILD REPLIED HER FATHER IF YOUR PLAN WERE NOT LIABLE TO BE FRUSTRATED BY ORDINARY CUNNING BUT NO DOUBT / THIS IMAGE HAS BEEN ALREADY MISSED BY ITS OWNER AND"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u117 FAINTING GIRL BEFORE YOU IS YOUR DAUGHTER AND THAT BOY IS YOUR GRANDSON",
+          "point": "David's mother reveals that he is the father of Dona Estafania's daughter, Leocadia.",
+          "quote": "BEFORE YOU IS YOUR DAUGHTER AND THAT BOY IS YOUR GRANDSON"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u118 YOUR BEING A NON COMPOSSER WILL PROTECT YOU",
+          "point": "The authorities have been pursuing David, and he has been in danger.",
+          "quote": "YOUR BEING A NON COMPOSSER WILL PROTECT YOU AND YOU'LL THEN HAVE A GOOD REASON TO EXPECT TO DIE IN YOUR BED"
+        },
+        {
+          "verdict": "wrongRef",
+          "ref": "u122 VENGEANCE REFUSED TO YIELD",
+          "point": "The spirit of vengeance refuses to yield, indicating a continued pursuit.",
+          "quote": "VENGEANCE REFUSED TO YIELD"
+        }
+      ],
+      "finalSummary": "The recording describes a complex scenario involving a rescue plan, a prison cell, and a reunion with family members. The scenes are intertwined with the Civil War in Kansas and the harsh treatment of abolitionists.",
+      "finalKeyPoints": [
+        "Hawkeye Ucas and his companions plan to rescue Lecadia from Rodolfo, aware of the danger and numerical strength of the factions.",
+        "Leocadi is being held in a prison cell by the governor, Uncas, and her father tries to comfort her as they discuss a plan to keep her safe.",
+        "David's family reunites, and his mother reveals that he is the father of Dona Estafania's daughter, Leocadia."
+      ]
+    }
+  ]
+}

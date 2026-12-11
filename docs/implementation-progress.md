@@ -1,5 +1,11 @@
 # SonaScribe implementation progress
 
+## Proposed next feature
+
+[Recording notes and insights](recording-notes-plan.md) proposes Ollama-generated
+summaries, supported takeaways and suggested actions in tabs beside the existing
+transcript and Ask panel. This is a plan, not an implemented feature.
+
 ## Follow-up fixes — 2026-12-10
 
 - **Transcript playback follow:** Reproduced by editing a timed word through IPC: the old handler deleted all 19 timed words. The edit now keeps exact spans for one-for-one word corrections, estimates spans around insertions/deletions, and supplies approximate timing for older edited lines with no stored words. The returned words still follow playback, and speaker detection sees the corrected text. Four focused alignment tests pass.
