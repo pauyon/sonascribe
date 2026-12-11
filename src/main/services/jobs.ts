@@ -20,6 +20,7 @@ import { transcribeWithWhisper } from './whisper'
 import { transcribeWithParakeet } from './parakeet'
 import { hasSidecar } from './sidecars'
 import { triggerReindex } from './search'
+import { triggerAutoNotes } from './notes-jobs'
 import { emit } from '../ipc/events'
 import { createJobQueue } from './job-queue'
 
@@ -202,6 +203,9 @@ export function queueTranscription(recordingId: string): void {
       stageStart = performance.now()
       saveTranscript(recordingId, result.segments)
       triggerReindex(recordingId)
+      // Best-effort, same shape as triggerReindex: a summary should simply
+      // appear, and failing to make one must never fail the transcription.
+      triggerAutoNotes(recordingId)
       // A fresh transcription means entirely new utterance rows — whatever
       // speaker detection previously produced no longer has anything to
       // point at (db/transcript.ts::saveTranscript already dropped the

@@ -84,6 +84,9 @@ import { showOpenDialog } from '../services/dialogs'
 import { openMiniRecorderWindow } from '../windows/mini-recorder'
 import * as ollama from '../services/ollama'
 import { getRagIndexStatus, reindexAllRecordings, triggerReindex } from '../services/search'
+import { getNotes } from '../db/notes'
+import { setAutoNotes } from '../db/settings'
+import { cancelNotes, enqueueNotes, isGeneratingNotes } from '../services/notes-jobs'
 import { answerQuestion } from '../services/answering'
 import { emit } from './events'
 
@@ -419,6 +422,7 @@ const handlers: Handlers = {
     }
     if (patch.chatModel != null) setRagChatModel(patch.chatModel)
     if (patch.serverUrl != null) setRagServerUrl(patch.serverUrl)
+    if (patch.autoNotes != null) setAutoNotes(patch.autoNotes)
     return getRagSettings()
   },
 
@@ -436,7 +440,16 @@ const handlers: Handlers = {
       activeAsks.delete(requestId)
     }
   },
-  'ask:cancel': ({ requestId }) => { activeAsks.get(requestId)?.abort() }
+  'ask:cancel': ({ requestId }) => { activeAsks.get(requestId)?.abort() },
+
+  'notes:get': ({ recordingId }) => {
+    const state = getNotes(recordingId)
+    // An in-flight job is the live truth; the row may still say what it said
+    // before the job started, and a page opened mid-job must not see that.
+    return isGeneratingNotes(recordingId) ? { ...state, status: 'generating' as const } : state
+  },
+  'notes:generate': ({ recordingId }) => { enqueueNotes(recordingId) },
+  'notes:cancel': ({ recordingId }) => { cancelNotes(recordingId) }
 }
 
 const activeAsks = new Map<string, AbortController>()

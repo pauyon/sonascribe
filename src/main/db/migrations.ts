@@ -290,5 +290,30 @@ export const MIGRATIONS: Migration[] = [
         UPDATE transcript_revisions SET revision = revision + 1 WHERE recording_id = OLD.recording_id;
       END;
     `
+  },
+  {
+    version: 16,
+    name: 'recording_notes',
+    sql: /* sql */ `
+      -- One row per recording: the saved summary and key points, so reopening
+      -- a recording costs a read rather than another Ollama run. 'notes' holds
+      -- validated JSON (summary + key points already resolved to time ranges);
+      -- it is written only by services/notes.ts, never assembled in SQL.
+      --
+      -- source_revision is the transcript_revisions value the notes were
+      -- generated from. Comparing it to the current revision is what marks
+      -- notes stale after an edit or re-transcription, and what stops a late
+      -- result from a cancelled job overwriting notes for a newer transcript.
+      CREATE TABLE recording_notes (
+        recording_id TEXT PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+        notes TEXT NOT NULL,
+        model TEXT NOT NULL,
+        prompt_version INTEGER NOT NULL,
+        source_revision INTEGER NOT NULL,
+        generated_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ready',
+        error TEXT
+      );
+    `
   }
 ]

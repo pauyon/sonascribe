@@ -9,6 +9,7 @@
  * the whole point of routing everything through here.
  */
 
+import type { NotesState } from './notes'
 import type {
   CreateRecordingInput,
   Cut,
@@ -524,6 +525,22 @@ export interface ApiSchema {
     request: { requestId: string }
     response: void
   }
+
+  /** A recording's saved summary and key points, plus whether the transcript has moved on since. Never generates. */
+  'notes:get': {
+    request: { recordingId: string }
+    response: NotesState
+  }
+  /** Queues note generation over the whole current transcript. Progress arrives via `notes:progress`, the result via `notes:updated`. */
+  'notes:generate': {
+    request: { recordingId: string }
+    response: void
+  }
+  /** Aborts an in-flight or queued generation. Any previously saved notes survive. */
+  'notes:cancel': {
+    request: { recordingId: string }
+    response: void
+  }
 }
 
 export interface RecordingSettings {
@@ -658,6 +675,11 @@ export interface EventSchema {
   'ollama:pullProgress': OllamaPullProgress
   /** Progress for a `rag:reindexAll` pass — how many of the targeted recordings are done. */
   'rag:indexProgress': { completed: number; total: number; done: boolean }
+
+  /** Section-level progress for an in-flight notes job; `fraction` is null while queued. */
+  'notes:progress': { recordingId: string; fraction: number | null }
+  /** A recording's notes reached a new state — saved, failed, or cancelled back to idle. */
+  'notes:updated': NotesState
 }
 
 export type Channel = keyof ApiSchema
@@ -743,7 +765,10 @@ export const CHANNELS = [
   'rag:getIndexStatus',
   'rag:reindexAll',
   'ask:ask',
-  'ask:cancel'
+  'ask:cancel',
+  'notes:get',
+  'notes:generate',
+  'notes:cancel'
 ] as const satisfies readonly Channel[]
 
 export const EVENTS = [
@@ -764,7 +789,9 @@ export const EVENTS = [
   'transcript:progress',
   'speaker:progress',
   'ollama:pullProgress',
-  'rag:indexProgress'
+  'rag:indexProgress',
+  'notes:progress',
+  'notes:updated'
 ] as const satisfies readonly EventName[]
 
 /**

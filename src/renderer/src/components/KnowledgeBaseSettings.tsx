@@ -176,6 +176,22 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
                 align="end"
               />
             </div>
+            <div className="settings-card__row">
+              <label className="toolbar__toggle">
+                <input
+                  type="checkbox"
+                  checked={settings?.autoNotes ?? true}
+                  disabled={!settings?.chatModel}
+                  onChange={(event) =>
+                    void act(async () => {
+                      await api.invoke('rag:setSettings', { autoNotes: event.target.checked })
+                      refetchSettings()
+                    })
+                  }
+                />
+                Summarize a recording when its transcript finishes
+              </label>
+            </div>
           </div>
 
           <div className="settings-section__title kb-subtitle">Recommended</div>

@@ -71,6 +71,13 @@ export interface RagSettings {
   embeddingModel: string | null
   chatModel: string | null
   serverUrl: string
+  /**
+   * Summarize automatically when a transcription finishes, so a summary is
+   * simply there rather than behind a button. Only ever runs when a chat
+   * model is configured; the job queue still holds it until the machine is
+   * free, so it never races the transcription that triggered it.
+   */
+  autoNotes: boolean
 }
 
 export const DEFAULT_OLLAMA_SERVER_URL = 'http://127.0.0.1:11434'

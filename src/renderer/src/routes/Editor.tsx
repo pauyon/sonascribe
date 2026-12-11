@@ -22,6 +22,9 @@ import MarkerChips from '../components/MarkerChips'
 import SpeakerChips from '../components/SpeakerChips'
 import TranscriptPanel from '../components/TranscriptPanel'
 import AskPanel from '../components/AskPanel'
+import NotesPanel from '../components/NotesPanel'
+import { countTranscriptWords, MIN_TRANSCRIPT_WORDS } from '@shared/notes'
+import { useNotes } from '../lib/useNotes'
 import OverflowMenu, { type OverflowMenuItem } from '../components/OverflowMenu'
 import ProgressBar from '../components/ProgressBar'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -45,6 +48,9 @@ export default function Editor(): React.JSX.Element {
   const location = useLocation()
   const { data: recording, error, loading, refetch } = useQuery('recordings:get', { id })
   const { data: transcriptionSettings } = useQuery('transcription:getSettings')
+  const { data: ragSettings } = useQuery('rag:getSettings')
+  const notes = useNotes(id)
+  const [contentTab, setContentTab] = useState<'summary' | 'transcript'>('summary')
 
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -62,7 +68,7 @@ export default function Editor(): React.JSX.Element {
       switcher rather than showing both at once, which meant two independent
       scroll regions (each with its own scrollbar) crammed into one narrow
       column. Not persisted — a low-stakes per-visit choice. */
-  const [railTab, setRailTab] = useState<'markers' | 'speakers'>('markers')
+  const [railTab, setRailTab] = useState<'markers' | 'speakers' | 'ask'>('markers')
   /** Shared error surface for the clipboard-copy/export actions below. */
   const { error: actionAsyncError, run: runAction } = useAsyncAction()
 
@@ -240,9 +246,20 @@ export default function Editor(): React.JSX.Element {
   const visibleSpeakers = speakers.speakers.filter((s) => !speakerDeleteUndo.hiddenSpeakerIds.has(s.id))
   const showMarkerChips = annotatedMarkers.length > 0
   const showSpeakerChips = transcriptMode === 'speakers' && visibleSpeakers.length > 0
+  const showAskPanel = askOpen && hasTranscript
+  const railTabs = (
+    [
+      showMarkerChips ? 'markers' : null,
+      showSpeakerChips ? 'speakers' : null,
+      showAskPanel ? 'ask' : null
+    ] as const
+  ).filter((t): t is 'markers' | 'speakers' | 'ask' => t !== null)
   /** Tabs only make sense when there's an actual choice — one section alone
       just fills the rail directly, no switcher needed. */
-  const showRailTabs = showMarkerChips && showSpeakerChips
+  const showRailTabs = railTabs.length > 1
+  /** The selected tab, or the first that exists — closing Ask or losing the
+      last speaker must not leave the rail showing nothing at all. */
+  const activeRailTab = railTabs.includes(railTab) ? railTab : railTabs[0]
   const hideFillerWords = transcriptionSettings?.hideFillerWords ?? false
   const normalizedSearch = searchQuery.trim().toLowerCase()
   const visibleUtterances = (transcript.utterances ?? []).filter(
@@ -370,12 +387,21 @@ export default function Editor(): React.JSX.Element {
     onMarkerColorChange: setMarkerColor
   }
 
-  const railOpen = playbackSrc && (showMarkerChips || showSpeakerChips)
+  const railOpen = (playbackSrc && (showMarkerChips || showSpeakerChips)) || showAskPanel
+  /** Summaries only exist for a transcript long enough to be worth one. */
+  const summaryAvailable =
+    recording?.transcriptStatus === 'ready' &&
+    Boolean(transcript.utterances) &&
+    countTranscriptWords(transcript.utterances ?? []) >= MIN_TRANSCRIPT_WORDS
 
   return (
     <div
       className="editor-shell"
-      style={{ '--rail-w': railOpen && !railCollapsed ? '300px' : '0px' } as React.CSSProperties}
+      style={
+        {
+          '--rail-w': !railOpen || railCollapsed ? '0px' : activeRailTab === 'ask' ? '380px' : '300px'
+        } as React.CSSProperties
+      }
     >
       <div className={playbackSrc ? 'page page--has-player' : 'page'}>
         <div className="editor-sticky-top">
@@ -439,7 +465,16 @@ export default function Editor(): React.JSX.Element {
                   aria-pressed={askOpen}
                   aria-label={askOpen ? 'Close Ask panel' : 'Ask about this recording'}
                   title="Ask about this recording"
-                  onClick={() => setAskOpen((open) => !open)}
+                  onClick={() => {
+                    const next = !askOpen
+                    setAskOpen(next)
+                    // Opening it is a request to see it: pick its tab and
+                    // make sure the rail isn't collapsed out of view.
+                    if (next) {
+                      setRailTab('ask')
+                      setRailCollapsed(false)
+                    }
+                  }}
                 />
               )}
               {hasTranscript && (
@@ -484,18 +519,6 @@ export default function Editor(): React.JSX.Element {
               <OverflowMenu groups={overflowGroups} ariaLabel="More actions" />
             </div>
           </header>
-
-          {askOpen && (
-            <div className="ask-card">
-              <AskPanel
-                recordingId={recording.id}
-                onSeek={audio.seek}
-                onNavigateToRecording={(targetId, ms) =>
-                  navigate(`/recordings/${targetId}`, { state: { seekMs: ms } })
-                }
-              />
-            </div>
-          )}
 
           {searchOpen && (
             <div className="search-bar">
@@ -621,7 +644,53 @@ export default function Editor(): React.JSX.Element {
               </div>
             )}
 
+            {summaryAvailable && (
+              <div className="content-tabs" role="tablist" aria-label="Recording content">
+                <button
+                  type="button"
+                  role="tab"
+                  className="content-tab"
+                  aria-selected={contentTab === 'summary'}
+                  onClick={() => setContentTab('summary')}
+                >
+                  Summary
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="content-tab"
+                  aria-selected={contentTab === 'transcript'}
+                  onClick={() => setContentTab('transcript')}
+                >
+                  Transcript
+                </button>
+              </div>
+            )}
+
+            {summaryAvailable && (
+              <div role="tabpanel" hidden={contentTab !== 'summary'}>
+                <NotesPanel
+                  state={notes.state}
+                  progress={notes.progress}
+                  generating={notes.generating}
+                  error={notes.error}
+                  canGenerate={Boolean(ragSettings?.chatModel)}
+                  onGenerate={() => void notes.generate()}
+                  onCancel={() => void notes.cancel()}
+                  onSeek={(ms) => {
+                    // Jumping from a key point is a request to hear it, so take
+                    // the user to the words as well as the moment.
+                    setContentTab('transcript')
+                    audio.seek(ms)
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Hidden rather than unmounted: switching tabs must not discard a
+                half-finished transcript edit, a speaker filter or a search. */}
             {recording.transcriptStatus === 'ready' && transcript.utterances && (
+              <div role="tabpanel" hidden={summaryAvailable && contentTab !== 'transcript'}>
               <TranscriptPanel
                 utterances={visibleUtterances}
                 currentMs={audio.currentMs}
@@ -636,6 +705,7 @@ export default function Editor(): React.JSX.Element {
                 hideFillerWords={hideFillerWords}
                 isolatedSpeakerName={speakerFilter ? (speakers.speakers.find((s) => s.id === speakerFilter)?.displayName ?? null) : null}
               />
+              </div>
             )}
           </>
         )}
@@ -656,24 +726,39 @@ export default function Editor(): React.JSX.Element {
         <aside className={railCollapsed ? 'editor-rail editor-rail--collapsed' : 'editor-rail'}>
           {showRailTabs && (
             <div className="editor-rail__tabs" role="tablist">
+              {showMarkerChips && (
               <button
                 type="button"
                 role="tab"
-                aria-selected={railTab === 'markers'}
-                className={railTab === 'markers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
+                aria-selected={activeRailTab === 'markers'}
+                className={activeRailTab === 'markers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
                 onClick={() => setRailTab('markers')}
               >
                 Markers · {annotatedMarkers.length}
               </button>
+              )}
+              {showSpeakerChips && (
               <button
                 type="button"
                 role="tab"
-                aria-selected={railTab === 'speakers'}
-                className={railTab === 'speakers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
+                aria-selected={activeRailTab === 'speakers'}
+                className={activeRailTab === 'speakers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
                 onClick={() => setRailTab('speakers')}
               >
                 Speakers · {visibleSpeakers.length}
               </button>
+              )}
+              {showAskPanel && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeRailTab === 'ask'}
+                className={activeRailTab === 'ask' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
+                onClick={() => setRailTab('ask')}
+              >
+                Ask
+              </button>
+              )}
             </div>
           )}
 
@@ -683,7 +768,7 @@ export default function Editor(): React.JSX.Element {
               or a merge in progress. Same reasoning as staying mounted
               while the whole rail is collapsed, below. */}
           {showMarkerChips && (
-            <div className="editor-rail__panel" hidden={showRailTabs && railTab !== 'markers'}>
+            <div className="editor-rail__panel" hidden={activeRailTab !== 'markers'}>
               <MarkerChips
                 markers={annotatedMarkers}
                 onJump={(marker) => audio.seek(marker.timeMs)}
@@ -697,7 +782,7 @@ export default function Editor(): React.JSX.Element {
           )}
 
           {showSpeakerChips && (
-            <div className="editor-rail__panel" hidden={showRailTabs && railTab !== 'speakers'}>
+            <div className="editor-rail__panel" hidden={activeRailTab !== 'speakers'}>
               <SpeakerChips
                 speakers={visibleSpeakers}
                 utterances={transcript.utterances ?? []}
@@ -708,6 +793,18 @@ export default function Editor(): React.JSX.Element {
                 onMerge={speakers.merge}
                 onRemove={speakerDeleteUndo.removePending}
                 onCreate={speakers.create}
+              />
+            </div>
+          )}
+
+          {showAskPanel && (
+            <div className="editor-rail__panel" hidden={activeRailTab !== 'ask'}>
+              <AskPanel
+                recordingId={recording.id}
+                onSeek={audio.seek}
+                onNavigateToRecording={(targetId, ms) =>
+                  navigate(`/recordings/${targetId}`, { state: { seekMs: ms } })
+                }
               />
             </div>
           )}
