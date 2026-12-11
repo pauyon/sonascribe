@@ -1,10 +1,12 @@
 import { readdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { freemem, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { runFfmpegCapture, baseArgs, ASR_CHANNELS, ASR_SAMPLE_RATE } from './ffmpeg'
 import { readWavInfo } from './wav'
+import { planBoundaries, planChunkSizing } from './audio-chunk-plan'
+import type { AsrResourceProfile } from '@shared/ipc'
 
 /**
  * Splits long audio into windows a speech engine can actually hold.
@@ -23,30 +25,9 @@ import { readWavInfo } from './wav'
  * only the Parakeet path uses this module.
  */
 
-/**
- * Window length that keeps the engine's memory use bounded.
- *
- * Five minutes rather than ten so two windows can run at once inside a sane
- * memory budget: at roughly 800 MB per minute plus the model, a ten-minute
- * window measured 10.1 GB and two of them would not fit alongside everything
- * else on a normal machine.
- */
-export const CHUNK_TARGET_MS = 5 * 60 * 1000
-
 /** Marks a directory as ours, so the startup sweep can recognise one. */
 const CHUNK_DIR_PREFIX = 'sonascribe-chunks-'
-
-/**
- * Audio shorter than this is handed over whole.
- *
- * Splitting is not free — it re-encodes, and every boundary is a chance to
- * lose a word across the seam — so it is only worth doing once a file is
- * long enough to be a problem.
- */
-export const CHUNK_THRESHOLD_MS = 10 * 60 * 1000
-
-/** How far from an ideal boundary a silence may be and still be preferred to it. */
-const BOUNDARY_SEARCH_MS = 90 * 1000
+const MAX_SPLIT_WORKERS = 3
 
 export interface AudioChunk {
   /** Offset of this window in the original recording, for rebasing timestamps. */
@@ -100,43 +81,6 @@ async function findSilences(
 }
 
 /**
- * Chooses the cut points for one file.
- *
- * Each boundary starts at a multiple of the target length and then moves to
- * the middle of the nearest silence within the search window. Falling back
- * to the exact offset is fine: a boundary in the middle of speech costs at
- * most the word it lands on, where not splitting at all costs the entire
- * recording.
- */
-export function planBoundaries(
-  durationMs: number,
-  silences: Array<{ startMs: number; endMs: number }>,
-  targetMs = CHUNK_TARGET_MS
-): number[] {
-  const boundaries: number[] = []
-
-  for (let at = targetMs; at < durationMs; at += targetMs) {
-    let best: number | null = null
-    let bestDistance = BOUNDARY_SEARCH_MS
-
-    for (const silence of silences) {
-      const middle = (silence.startMs + silence.endMs) / 2
-      const distance = Math.abs(middle - at)
-      // Never move a boundary backwards past one already chosen, or the
-      // windows would overlap and duplicate speech.
-      if (distance < bestDistance && middle > (boundaries[boundaries.length - 1] ?? 0)) {
-        bestDistance = distance
-        best = middle
-      }
-    }
-
-    boundaries.push(Math.round(best ?? at))
-  }
-
-  return boundaries
-}
-
-/**
  * Cuts the audio into windows on disk.
  *
  * The pieces are written to the system temp directory, not beside the
@@ -145,54 +89,59 @@ export function planBoundaries(
  */
 export async function splitAudio(
   wavPath: string,
-  options: { targetMs?: number; signal?: AbortSignal } = {}
+  options: { targetMs?: number; maxMs?: number; resourceProfile?: AsrResourceProfile; signal?: AbortSignal } = {}
 ): Promise<AudioChunk[]> {
   const info = await readWavInfo(wavPath)
-  const targetMs = options.targetMs ?? CHUNK_TARGET_MS
+  const sizing = planChunkSizing(freemem())
+  const maxMs = options.maxMs ?? (options.resourceProfile === 'low-memory'
+    ? Math.min(sizing.maxMs, 3 * 60_000) : sizing.maxMs)
+  const targetMs = options.targetMs ?? (options.resourceProfile === 'low-memory'
+    ? Math.min(sizing.targetMs, 2 * 60_000, maxMs) : sizing.targetMs)
 
-  if (info.durationMs <= CHUNK_THRESHOLD_MS) {
+  if (info.durationMs <= maxMs) {
     return [{ startMs: 0, endMs: info.durationMs, path: wavPath }]
   }
 
   const silences = await findSilences(wavPath, options.signal)
-  const boundaries = planBoundaries(info.durationMs, silences, targetMs)
+  const boundaries = planBoundaries(info.durationMs, silences, targetMs, maxMs)
   const edges = [0, ...boundaries, info.durationMs]
 
   const dir = join(tmpdir(), `${CHUNK_DIR_PREFIX}${randomUUID()}`)
 
-  // Each cut is an independent seek-and-copy over the same read-only source
-  // file, so there is nothing to serialize here — running them together
-  // rather than one at a time is a straightforward win on a recording split
-  // into many chunks.
-  return Promise.all(
-    edges.slice(0, -1).map((startMs, i) => {
+  // Bound parallel disk reads and ffmpeg processes on long recordings.
+  const chunks: AudioChunk[] = new Array(edges.length - 1)
+  let next = 0
+  let failure: unknown = null
+  const worker = async (): Promise<void> => {
+    while (next < chunks.length && !failure && !options.signal?.aborted) {
+      const i = next++
+      const startMs = edges[i]
       const endMs = edges[i + 1]
       const path = join(dir, `chunk-${String(i).padStart(3, '0')}.wav`)
-
-      return runFfmpegCapture(
-        [
+      try {
+        await runFfmpegCapture([
           ...baseArgs(),
-          // Before -i so ffmpeg seeks rather than decoding and discarding; on
-          // PCM this is exact, so the offsets stay sample-accurate.
-          '-ss',
-          (startMs / 1000).toFixed(3),
-          '-t',
-          ((endMs - startMs) / 1000).toFixed(3),
-          '-i',
-          wavPath,
-          '-ac',
-          String(ASR_CHANNELS),
-          '-ar',
-          String(ASR_SAMPLE_RATE),
-          '-c:a',
-          'pcm_s16le',
-          '-y',
-          path
-        ],
-        { signal: options.signal, ensureDir: dir }
-      ).then(() => ({ startMs, endMs, path }))
-    })
-  )
+          // PCM input seeks precisely, preserving the original timestamps.
+          '-ss', (startMs / 1000).toFixed(3),
+          '-t', ((endMs - startMs) / 1000).toFixed(3),
+          '-i', wavPath,
+          '-ac', String(ASR_CHANNELS),
+          '-ar', String(ASR_SAMPLE_RATE),
+          '-c:a', 'pcm_s16le',
+          '-y', path
+        ], { signal: options.signal, ensureDir: dir })
+        chunks[i] = { startMs, endMs, path }
+      } catch (err) {
+        failure ??= err
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(MAX_SPLIT_WORKERS, chunks.length) }, () => worker()))
+  if (failure || options.signal?.aborted) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    throw failure ?? new Error('Aborted')
+  }
+  return chunks
 }
 
 /** Removes the scratch directory a split produced. Never throws. */

@@ -87,6 +87,42 @@ licensed CC BY 4.0. Its official archive MD5 is
 clips of chapter `6930/75918` and its `*.trans.txt` reference. Local WAVs
 and models are kept under ignored `.smoke-cache/`, never in git.
 
+## macOS Metal benchmark
+
+whisper.cpp publishes no macOS binary, so the Mac ASR helpers come from PATH
+(Homebrew's `whisper.cpp` bottle carries both CLIs) or from a local build.
+Metal is on by default in an Apple Silicon build, which means the ordinary
+Homebrew helper is already the GPU helper — there is no separate folder to
+choose, and `Automatic` resolves to Metal once that folder is selected.
+
+Build the pinned [whisper.cpp b4938](https://github.com/ggml-org/whisper.cpp/releases/tag/b4938)
+with Metal explicitly on:
+
+```sh
+git clone https://github.com/ggml-org/whisper.cpp.git .smoke-cache/whisper-metal
+cd .smoke-cache/whisper-metal
+git checkout b4938
+cmake -B build -DGGML_METAL=ON -DGGML_BACKEND_DL=ON
+cmake --build build --config Release -j 8
+```
+
+Confirm the build reports the pinned version and the Metal backend, which is
+what Settings checks against the bundled helper:
+
+```sh
+./build/bin/whisper-cli --version
+```
+
+Then run `scripts/benchmark-speech.mjs` with `--exe` pointing at that
+`whisper-cli`, `--expect-gpu`, and the same tiny.en model and LibriSpeech
+fixture as the Windows report, so the numbers are comparable. Repeat with
+`--backend cpu` in Settings (or an unset helper folder) to confirm the
+CPU-only path still works, and record both. Save the CLI backend logs, wall
+times, WER and memory readings.
+
+GPU out-of-memory and Metal on an Intel Mac are separate cases; mark them
+`Not run` unless actually reproduced.
+
 ## Sign-off still needed
 
 - Hardware capture and real install/upgrade on each supported platform.

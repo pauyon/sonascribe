@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { withoutFillerText, withoutFillerWords } from '@shared/fillers'
 import type { Marker, Speaker, TranscriptWord, Utterance } from '@shared/types'
 import { formatDuration } from '../lib/format'
 import Select from './Select'
@@ -139,7 +140,8 @@ export default function TranscriptPanel({
   onSplitUtterance,
   markers,
   highlightQuery,
-  isolatedSpeakerName
+  isolatedSpeakerName,
+  hideFillerWords = false
 }: {
   utterances: Utterance[]
   currentMs: number
@@ -154,6 +156,12 @@ export default function TranscriptPanel({
   highlightQuery?: string
   /** Name of the speaker `utterances` has already been narrowed to, if any — distinguishes "this speaker has no lines" from "no transcript yet" in the empty state. */
   isolatedSpeakerName?: string | null
+  /**
+   * Hides "um"/"uh" from the reading view only. The split view still shows
+   * every word, because its indices address the stored row, and the edit
+   * textarea still shows the real text — you cannot correct what is hidden.
+   */
+  hideFillerWords?: boolean
 }): React.JSX.Element {
   const activeRef = useRef<HTMLDivElement>(null)
   const hasSpeakers = useMemo(() => utterances.some((u) => u.speaker != null), [utterances])
@@ -365,7 +373,7 @@ export default function TranscriptPanel({
                         </button>
                       )
                     })()}
-                  {paragraph.map((word, i) => {
+                  {(hideFillerWords ? withoutFillerWords(paragraph) : paragraph).map((word, i) => {
                     const spoken = currentMs >= word.startMs
                     const now = spoken && currentMs < word.endMs
                     return (
@@ -386,9 +394,15 @@ export default function TranscriptPanel({
                 </p>
               ))
             ) : (
-              <p className="utterance__text">
-                {highlightQuery ? highlightText(u.text, highlightQuery) : u.text}
-              </p>
+              (() => {
+                // No per-word timings on this line (an edited one), so filter its text.
+                const text = hideFillerWords ? withoutFillerText(u.text) : u.text
+                return (
+                  <p className="utterance__text">
+                    {highlightQuery ? highlightText(text, highlightQuery) : text}
+                  </p>
+                )
+              })()
             )}
           </div>
         )

@@ -1,0 +1,40 @@
+{
+  "createdAt": "2026-12-10T22:46:52.835Z",
+  "fixture": "multi-speaker-90",
+  "fixtureSha256": "cc905f8f0db3163b01b76484553afee14ba624096ca7bf765ed1f159a3d7b090",
+  "model": "ggml-parakeet-tdt-0.6b-v3-q4_0.bin",
+  "modelSha256": "aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e",
+  "backendRequested": "cpu",
+  "backendsUsed": [
+    "cpu"
+  ],
+  "appVersion": "1.1.2",
+  "platform": "win32",
+  "durationMs": 877650,
+  "wordCount": 2322,
+  "referenceWords": 2424,
+  "wordErrors": 151,
+  "wer": 0.06229372937293729,
+  "timestampOrderValid": true,
+  "lastWordEndMs": 877438,
+  "appTiming": {
+    "engine": "parakeet",
+    "modelId": "parakeet-tdt-0.6b-v3-q4_0",
+    "durationMs": 877650,
+    "outcome": "complete",
+    "queueWaitMs": 2,
+    "totalMs": 76641,
+    "verifyModelMs": 1,
+    "resampleMs": 280,
+    "inferenceMs": 76338,
+    "saveMs": 16
+  },
+  "parakeetTiming": {
+    "chunks": 6,
+    "workers": 1,
+    "threads": 16,
+    "splitMs": 329,
+    "inferenceMs": 75988,
+    "tailMs": 4
+  }
+}

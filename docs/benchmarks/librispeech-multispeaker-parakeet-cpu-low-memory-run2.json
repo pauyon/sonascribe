@@ -1,0 +1,47 @@
+{
+  "createdAt": "2026-12-10T23:05:43.634Z",
+  "fixture": "multi-speaker-90",
+  "fixtureSha256": "cc905f8f0db3163b01b76484553afee14ba624096ca7bf765ed1f159a3d7b090",
+  "model": "ggml-parakeet-tdt-0.6b-v3-q4_0.bin",
+  "modelSha256": "aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e",
+  "backendRequested": "cpu",
+  "resourceProfile": "low-memory",
+  "backendsUsed": [
+    "cpu"
+  ],
+  "settingsLastRun": {
+    "engine": "parakeet",
+    "backends": [
+      "cpu"
+    ]
+  },
+  "appVersion": "1.1.2",
+  "platform": "win32",
+  "durationMs": 877650,
+  "wordCount": 2331,
+  "referenceWords": 2424,
+  "wordErrors": 148,
+  "wer": 0.06105610561056106,
+  "timestampOrderValid": true,
+  "lastWordEndMs": 877413,
+  "appTiming": {
+    "engine": "parakeet",
+    "modelId": "parakeet-tdt-0.6b-v3-q4_0",
+    "durationMs": 877650,
+    "outcome": "complete",
+    "queueWaitMs": 5,
+    "totalMs": 78819,
+    "verifyModelMs": 1,
+    "resampleMs": 307,
+    "inferenceMs": 78484,
+    "saveMs": 19
+  },
+  "parakeetTiming": {
+    "chunks": 8,
+    "workers": 1,
+    "threads": 16,
+    "splitMs": 426,
+    "inferenceMs": 78042,
+    "tailMs": 2
+  }
+}

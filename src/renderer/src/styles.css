@@ -195,11 +195,26 @@ body {
   -webkit-app-region: drag;
 }
 
+/* Brand and collapse toggle share one row: stacked, they read as two
+   competing squares at the top of the rail. */
+.sidebar__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 16px;
+}
+
 .sidebar__brand {
   font-size: var(--fs-h3);
   font-weight: 650;
   letter-spacing: -0.01em;
-  padding: 4px 8px 16px;
+  min-width: 0;
+}
+
+.sidebar__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar__nav {
@@ -245,34 +260,36 @@ body {
   padding: 0 8px;
 }
 
-/* Same spot whether the sidebar is collapsed or not, so there's one
-   predictable click target for both directions. */
+/* Pushed to the end of the header row, away from the brand; collapsed, the
+   row stacks and it sits under the logo mark. */
 .sidebar__toggle {
   display: flex;
-  padding: 4px 8px 8px;
+  margin-left: auto;
+  flex: none;
 }
 
-/* Collapsed: match how .navlink centers its own icon within the same
-   28px content width (52px rail minus .sidebar's 12px side padding) —
-   the un-collapsed padding above left only 12px for a 26px button,
-   which doesn't center it, it overflows the padding box. */
-.app[data-sidebar-collapsed] .sidebar__toggle {
-  padding: 4px 0 8px;
+/* Collapsed: the header row becomes a column — the 28px mark and the toggle
+   cannot sit side by side in a 28px content width — and both center the way
+   .navlink centers its own icon (52px rail minus .sidebar's 12px padding). */
+.app[data-sidebar-collapsed] .sidebar__head {
+  flex-direction: column;
+  gap: 10px;
+  padding-inline: 0;
   justify-content: center;
+}
+
+.app[data-sidebar-collapsed] .sidebar__toggle {
+  margin-left: 0;
 }
 
 /* Collapsed: an icon-only rail. Labels hide via one shared class rather than
    a rule per element — brand text, nav labels and the footer are all just
    text riding alongside an icon (or, for the footer, no icon at all). The
-   brand mark itself hides too, not just its label — at 28px with a filled
-   tile background it was designed to sit inline next to the wordmark, not
-   stand alone as a rail icon next to 18px line-stroke nav buttons; the
-   toggle button above it already anchors the top of the rail. */
+   mark itself stays: it is the only thing identifying the rail once the
+   wordmark is gone. Its filled tile does read heavier than the 18px
+   line-stroke nav icons below it, which is why it keeps its own row at the
+   top rather than joining them. */
 .app[data-sidebar-collapsed] .sidebar__label {
-  display: none;
-}
-
-.app[data-sidebar-collapsed] .sidebar__brand {
   display: none;
 }
 
@@ -1320,6 +1337,14 @@ body {
   font-size: var(--fs-caption);
   color: var(--text-muted);
   line-height: 1.5;
+}
+
+.settings-row__hint--warn {
+  color: var(--warn-text);
+}
+
+.settings-row__path {
+  overflow-wrap: anywhere;
 }
 
 .page__path {

@@ -4,6 +4,7 @@ import type { Channel, Request, Response, RecordingSettings } from '@shared/ipc'
 import { SUPPORTED_MEDIA_EXTENSIONS, type Platform } from '@shared/types'
 import { ENGINES } from '@shared/models'
 import { engineSidecar } from '../services/transcription'
+import { backendReport } from '../services/asr-backend'
 import { defaultMediaPath, userDataPath } from '../paths'
 import { logFilePath } from '../log'
 import { safeDiagnosticReport } from '../services/diagnostics'
@@ -16,6 +17,9 @@ import {
   getRagSettings,
   getRagEmbeddingModel,
   getTranscriptionSettings,
+  setAcceleratorDir,
+  setHideFillerWords,
+  setAsrResourceProfile,
   setAutoPopOutOnMinimize,
   setCaptureSystemAudio,
   setEchoCancellation,
@@ -24,6 +28,7 @@ import {
   setNoiseSuppression,
   setTranscriptionEngine,
   setTranscriptionLanguage,
+  setTranscriptionBackend,
   setRagEmbeddingModel,
   setRagChatModel,
   setRagServerUrl
@@ -49,7 +54,7 @@ import {
   renameSpeaker,
   setSpeakerColor
 } from '../db/speakers'
-import { hasSidecar } from '../services/sidecars'
+import { hasSidecar, resolveSidecar } from '../services/sidecars'
 import { queueImport } from '../services/importer'
 import { deleteRecordingMedia } from '../services/media-cleanup'
 import { getMediaRoot, isDefaultMediaRoot, relocateMediaRoot } from '../services/storage'
@@ -297,6 +302,12 @@ const handlers: Handlers = {
 
   'transcription:getSettings': () => getTranscriptionSettings(),
 
+  'transcription:getBackendStatus': ({ engine }) => {
+    const binary = engine === 'whisper' ? 'whisper-cli' : 'parakeet-cli'
+    // The bundled CPU helper is the pinned build, so it calibrates what a GPU helper must report.
+    return backendReport(binary, getTranscriptionSettings(), hasSidecar(binary) ? resolveSidecar(binary) : undefined)
+  },
+
   'transcription:setSettings': (patch) => {
     if (patch.engine) setTranscriptionEngine(patch.engine)
     if (patch.modelId) {
@@ -306,7 +317,16 @@ const handlers: Handlers = {
       }
     }
     if (patch.language != null) setTranscriptionLanguage(patch.language)
+    if (patch.acceleratorDir !== undefined) setAcceleratorDir(patch.acceleratorDir)
+    if (patch.backend !== undefined) setTranscriptionBackend(patch.backend)
+    if (patch.resourceProfile !== undefined) setAsrResourceProfile(patch.resourceProfile)
+    if (patch.hideFillerWords !== undefined) setHideFillerWords(patch.hideFillerWords)
     return getTranscriptionSettings()
+  },
+
+  'transcription:pickAcceleratorFolder': async () => {
+    const result = await showOpenDialog({ title: 'Choose GPU helper folder', properties: ['openDirectory'] })
+    return result.canceled ? null : result.filePaths[0] ?? null
   },
 
   'transcript:start': ({ recordingId }) => {

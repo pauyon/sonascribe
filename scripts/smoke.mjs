@@ -524,6 +524,26 @@ check('settings:set persists changes',
   json(settingsAfter))
 await evaluate(client, `window.api.invoke('settings:set', { noiseSuppression: false, echoCancellation: false })`)
 
+const transcriptionBefore = await evaluate(client, `window.api.invoke('transcription:getSettings')`)
+check('transcription defaults to automatic backend without a helper folder',
+  transcriptionBefore?.backend === 'auto' && transcriptionBefore?.acceleratorDir === null && transcriptionBefore?.resourceProfile === 'balanced')
+const transcriptionAfter = await evaluate(client,
+  `window.api.invoke('transcription:setSettings', { backend: 'cpu', acceleratorDir: ${json(ROOT)}, resourceProfile: 'low-memory' })`)
+const transcriptionReloaded = await evaluate(client, `window.api.invoke('transcription:getSettings')`)
+check('transcription backend, helper folder and resource profile persist through IPC',
+  transcriptionAfter?.backend === 'cpu' && transcriptionReloaded?.acceleratorDir === ROOT && transcriptionReloaded?.resourceProfile === 'low-memory')
+const backendStatus = await evaluate(client, `window.api.invoke('transcription:getBackendStatus', { engine: 'parakeet' })`)
+check('CPU backend status is explicit', backendStatus?.state === 'cpu' && backendStatus?.backend === 'cpu')
+// The hardware/version probe must degrade to a usable report, never block Settings.
+check('backend status reports probed adapters and the bundled helper version',
+  Array.isArray(backendStatus?.adapters) &&
+  (backendStatus?.bundledVersion === null || /^\d+\.\d+/.test(backendStatus.bundledVersion)) &&
+  backendStatus?.helperVersion === null)
+const badBackend = await evaluate(client,
+  `window.api.invoke('transcription:setSettings', { backend: 'invalid' }).then(() => 'ACCEPTED').catch(() => 'REJECTED')`)
+check('unsupported transcription backend is rejected', badBackend === 'REJECTED')
+await evaluate(client, `window.api.invoke('transcription:setSettings', { backend: 'auto', acceleratorDir: null, resourceProfile: 'balanced' })`)
+
 // ---- Phase 4b: storage relocation ----
 
 const storageBefore = await evaluate(client, `window.api.invoke('storage:get')`)
@@ -875,6 +895,10 @@ async function checkTranscription({ engine, modelId }, fixture, speech) {
   const transcribed = await waitForTranscript(client, row.id)
   check(`[${engine}] transcription reaches ready`, transcribed.transcriptStatus === 'ready',
     `status=${transcribed.transcriptStatus} err=${transcribed.transcriptError ?? ''}`)
+  const completedSettings = await evaluate(client, `window.api.invoke('transcription:getSettings')`)
+  check(`[${engine}] actual backend used is available in Settings`,
+    completedSettings.lastRun?.engine === engine && completedSettings.lastRun.backends?.length > 0,
+    json(completedSettings.lastRun))
   check(`[${engine}] the row records which model produced the transcript`,
     transcribed.modelId === modelId, `${transcribed.modelId} vs ${modelId}`)
 
@@ -1033,6 +1057,7 @@ await evaluate(client, `window.api.invoke('rag:setSettings', {
   serverUrl: 'http://127.0.0.1:${mockPort}'
 })`)
 const fixtureDb = new DatabaseSync(join(info.userDataPath, 'sonascribe.db'))
+fixtureDb.exec('PRAGMA busy_timeout = 10000')
 fixtureDb.prepare(`INSERT INTO chunk_embeddings
   (id, recording_id, start_ms, end_ms, text, embedding, model_id, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(

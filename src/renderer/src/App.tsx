@@ -158,26 +158,28 @@ export default function App(): React.JSX.Element {
       <aside className="sidebar">
         {/* Drag region so the frameless macOS title bar can still move the window. */}
         <div className="sidebar__drag" />
-        <div className="sidebar__toggle">
-          <IconButton
-            icon="sidebarToggle"
-            size="sm"
-            aria-pressed={sidebarCollapsed}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          />
-        </div>
-        <div className="sidebar__brand">
-          {/* The logo mark, drawn from four bars rather than shipped as an asset:
-              it has to recolour with the theme, and an SVG file would not. */}
-          <span className="brand__mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-          <span className="sidebar__label">SonaScribe</span>
+        <div className="sidebar__head">
+          <div className="sidebar__brand">
+            {/* The logo mark, drawn from four bars rather than shipped as an asset:
+                it has to recolour with the theme, and an SVG file would not. */}
+            <span className="brand__mark" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="sidebar__label">SonaScribe</span>
+          </div>
+          <div className="sidebar__toggle">
+            <IconButton
+              icon="sidebarToggle"
+              size="sm"
+              aria-pressed={sidebarCollapsed}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            />
+          </div>
         </div>
         <nav className="sidebar__nav" aria-label="Main navigation">
           {NAV.map((item) => {

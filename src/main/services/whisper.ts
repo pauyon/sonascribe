@@ -10,6 +10,7 @@ import {
   type TranscriptWord
 } from './transcription'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
+import { acceleratorCandidate, acceleratorWasUsed, disableAcceleratorCandidate, type AcceleratorCandidate } from './asr-backend'
 
 /**
  * Runs the whisper.cpp CLI and returns its structured output.
@@ -126,15 +127,37 @@ export async function transcribeWithWhisper(
   const outputBase = join(workDir, 'result')
 
   try {
-    await runCli({ wavPath, modelPath, language, threads, outputBase, onProgress, signal })
-    const raw = await readFile(`${outputBase}.json`, 'utf8')
-    return parseWhisperJson(JSON.parse(raw) as WhisperJson)
+    const run = async (exe: string, candidate: AcceleratorCandidate | null): Promise<TranscriptionResult> => {
+      await rm(`${outputBase}.json`, { force: true })
+      const usedGpu = await runCli({ exe, wavPath, modelPath, language, threads, outputBase, onProgress, signal, noGpu: candidate === null, candidate })
+      if (candidate && !usedGpu) throw new Error('GPU backend was not initialized')
+      const raw = await readFile(`${outputBase}.json`, 'utf8')
+      return parseWhisperJson(JSON.parse(raw) as WhisperJson)
+    }
+
+    const candidate = acceleratorCandidate('whisper-cli', options)
+    if (candidate) {
+      try {
+        const result = await run(candidate.exe, candidate)
+        options.onBackendUsed?.(candidate.backend)
+        console.info('[asr] whisper backend: ' + candidate.backend)
+        return result
+      } catch (err) {
+        if (signal?.aborted) throw err
+        disableAcceleratorCandidate('whisper-cli', candidate, err)
+      }
+    }
+    const result = await run(resolveSidecar('whisper-cli'), null)
+    options.onBackendUsed?.('cpu')
+    console.info('[asr] whisper backend: CPU')
+    return result
   } finally {
     await rm(workDir, { recursive: true, force: true })
   }
 }
 
 async function runCli(opts: {
+  exe: string
   wavPath: string
   modelPath: string
   language: string
@@ -142,7 +165,9 @@ async function runCli(opts: {
   outputBase: string
   onProgress?: (fraction: number | null) => void
   signal?: AbortSignal
-}): Promise<void> {
+  noGpu: boolean
+  candidate: AcceleratorCandidate | null
+}): Promise<boolean> {
   const args = [
     '-m', opts.modelPath,
     '-f', opts.wavPath,
@@ -157,10 +182,19 @@ async function runCli(opts: {
     // Split segments at word boundaries so a segment never ends mid-word.
     '-sow'
   ]
+  if (opts.noGpu) args.push('-ng')
 
   let lastPercent = -1
+  let backendOutput = ''
+  let usedGpu = false
+  let gpuInitializationFailed = false
 
   const readStream = (text: string): void => {
+    backendOutput = (backendOutput + text).slice(-10_000)
+    if (opts.candidate) {
+      usedGpu ||= acceleratorWasUsed(backendOutput, opts.candidate.backend)
+      gpuInitializationFailed ||= /failed to initialize (?:CUDA|Vulkan|Metal)\d* backend/i.test(backendOutput)
+    }
     const match = PROGRESS_RE.exec(text)
     if (match) {
       const percent = Number(match[1])
@@ -173,7 +207,7 @@ async function runCli(opts: {
   }
 
   const { code, signalName, stderrTail } = await runManagedProcess({
-    exe: resolveSidecar('whisper-cli'),
+    exe: opts.exe,
     args,
     signal: opts.signal,
     combinedTail: true,
@@ -186,7 +220,7 @@ async function runCli(opts: {
 
   if (code === 0) {
     opts.onProgress?.(1)
-    return
+    return usedGpu && !gpuInitializationFailed
   }
 
   throw new SidecarProcessError(

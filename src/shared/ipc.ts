@@ -309,14 +309,35 @@ export interface ApiSchema {
     request: void
     response: TranscriptionSettings
   }
+  'transcription:getBackendStatus': {
+    request: { engine: AsrEngine }
+    response: {
+      backend: ActiveAsrBackend
+      /** mismatch: the helper exists but its hardware or build does not match, so CPU is likely. */
+      state: 'cpu' | 'ready' | 'unavailable' | 'mismatch'
+      message: string
+      /** Display adapters found by the hardware probe; empty when it could not run. */
+      adapters: string[]
+      helperVersion: string | null
+      bundledVersion: string | null
+    }
+  }
   'transcription:setSettings': {
     request: {
       engine?: AsrEngine
       /** Only the engine(s) actually changing need to be included. */
       modelId?: Partial<Record<AsrEngine, string>>
       language?: string
+      backend?: AsrBackend
+      acceleratorDir?: string | null
+      resourceProfile?: AsrResourceProfile
+      hideFillerWords?: boolean
     }
     response: TranscriptionSettings
+  }
+  'transcription:pickAcceleratorFolder': {
+    request: void
+    response: string | null
   }
 
   /**
@@ -539,6 +560,10 @@ export interface RecordingSettings {
   autoPopOutOnMinimize: boolean
 }
 
+export type AsrBackend = 'auto' | 'cpu' | 'cuda' | 'vulkan' | 'metal'
+export type ActiveAsrBackend = Exclude<AsrBackend, 'auto'>
+export type AsrResourceProfile = 'balanced' | 'low-memory'
+
 export interface TranscriptionSettings {
   engine: AsrEngine
   /**
@@ -549,6 +574,20 @@ export interface TranscriptionSettings {
   modelId: Record<AsrEngine, string>
   /** Language hint for Whisper. Ignored by Parakeet, which always auto-detects. */
   language: string
+  backend: AsrBackend
+  /** Optional folder with GPU-enabled whisper-cli and parakeet-cli binaries and libraries. */
+  acceleratorDir: string | null
+  resourceProfile: AsrResourceProfile
+  /**
+   * Hides filler words ("um", "uh", "er") from the transcript view, the
+   * clipboard copies and the prose exports. Nothing is re-transcribed and no
+   * row changes: the stored words keep their text and timings, so this is
+   * reversible and playback highlighting stays correct. JSON export and the
+   * portable bundle stay complete on purpose.
+   */
+  hideFillerWords: boolean
+  /** The most recent completed job; multiple backends mean fallback occurred mid-job. */
+  lastRun: { engine: AsrEngine; backends: ActiveAsrBackend[] } | null
 }
 
 /** Payloads pushed from main to renderer. */
@@ -670,7 +709,9 @@ export const CHANNELS = [
   'models:cancelDownload',
   'models:delete',
   'transcription:getSettings',
+  'transcription:getBackendStatus',
   'transcription:setSettings',
+  'transcription:pickAcceleratorFolder',
   'transcript:start',
   'transcript:cancel',
   'transcript:get',

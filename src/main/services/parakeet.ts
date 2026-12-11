@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { cpus, freemem, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import { resolveSidecar } from './sidecars'
 import { runFfmpegCapture, baseArgs, ASR_CHANNELS, ASR_SAMPLE_RATE } from './ffmpeg'
 import { measureLevels, SILENCE_PEAK_THRESHOLD } from './peaks'
@@ -15,6 +16,7 @@ import {
 import { parseTokenTable } from './parakeet-parse'
 import { discardChunks, splitAudio } from './audio-chunks'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
+import { acceleratorCandidate, acceleratorWasUsed, disableAcceleratorCandidate, type AcceleratorCandidate } from './asr-backend'
 import { isCaptureActive } from './job-resources'
 
 /**
@@ -85,10 +87,21 @@ function planWorkers(chunkMs: number, coreBudget: number): { workers: number; th
 export async function transcribeWithParakeet(
   options: TranscribeOptions
 ): Promise<TranscriptionResult> {
-  const chunks = await splitAudio(options.wavPath, { signal: options.signal })
+  const splitStartedAt = performance.now()
+  const chunks = await splitAudio(options.wavPath, { signal: options.signal, resourceProfile: options.resourceProfile })
+  const splitMs = Math.round(performance.now() - splitStartedAt)
 
   if (chunks.length === 1) {
-    return sweepTail(options, await transcribeOneFile(options))
+    const inferenceStartedAt = performance.now()
+    const firstPass = await transcribeOneFile(options)
+    const inferenceMs = Math.round(performance.now() - inferenceStartedAt)
+    const tailStartedAt = performance.now()
+    const result = await sweepTail(options, firstPass)
+    console.info('[parakeet] timing', JSON.stringify({
+      chunks: 1, workers: 1, splitMs, inferenceMs,
+      tailMs: Math.round(performance.now() - tailStartedAt)
+    }))
+    return result
   }
 
   console.log(
@@ -96,10 +109,14 @@ export async function transcribeWithParakeet(
   )
 
   const coreBudget = options.threads ?? Math.max(1, isCaptureActive() ? Math.min(2, cpus().length) : cpus().length)
-  const { workers, threads } = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
+  const planned = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
+  // GPU workers compete for the same VRAM; one process avoids duplicate model loads.
+  const workers = acceleratorCandidate('parakeet-cli', options) ? 1 : planned.workers
+  const threads = Math.max(1, Math.floor(coreBudget / workers))
   console.log(`[parakeet] ${workers} worker(s) at ${threads} thread(s) each`)
 
   try {
+    const inferenceStartedAt = performance.now()
     // Results are held by index rather than appended, so the order of the
     // transcript never depends on which worker happened to finish first.
     const results: Array<TranscriptionResult | null> = new Array(chunks.length).fill(null)
@@ -148,6 +165,7 @@ export async function transcribeWithParakeet(
     }
 
     await Promise.all(Array.from({ length: workers }, () => worker()))
+    const inferenceMs = Math.round(performance.now() - inferenceStartedAt)
     if (failure != null) throw failure
     if (options.signal?.aborted) throw new Error('Aborted')
 
@@ -168,7 +186,13 @@ export async function transcribeWithParakeet(
     }
 
     options.onProgress?.(1)
-    return sweepTail(options, { language: null, segments: groupWordsIntoSegments(words) })
+    const tailStartedAt = performance.now()
+    const result = await sweepTail(options, { language: null, segments: groupWordsIntoSegments(words) })
+    console.info('[parakeet] timing', JSON.stringify({
+      chunks: chunks.length, workers, threads, splitMs, inferenceMs,
+      tailMs: Math.round(performance.now() - tailStartedAt)
+    }))
+    return result
   } finally {
     await discardChunks(chunks, options.wavPath)
   }
@@ -314,33 +338,50 @@ async function transcribeOneFile(options: TranscribeOptions): Promise<Transcript
   const { wavPath, modelPath, onProgress, signal } = options
   const threads = options.threads ?? defaultThreads()
 
-  let output = ''
+  const run = async (exe: string, candidate: AcceleratorCandidate | null): Promise<TranscriptWord[]> => {
+    let output = ''
+    const { code, signalName, stderrTail } = await runManagedProcess({
+      exe,
+      args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps', ...(candidate ? [] : ['-ng'])],
+      signal,
+      // No progress is reported, so signal indeterminate work rather than
+      // leaving the UI showing nothing at all.
+      onStart: () => onProgress?.(null),
+      // The table goes to stdout on some builds and stderr on others; collect
+      // both and let the line parser pick out what it recognises.
+      onStdout: (text) => { output += text },
+      onStderr: (text) => { output += text }
+    })
 
-  const { code, signalName, stderrTail } = await runManagedProcess({
-    exe: resolveSidecar('parakeet-cli'),
-    args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps'],
-    signal,
-    // No progress is reported, so signal indeterminate work rather than
-    // leaving the UI showing nothing at all.
-    onStart: () => onProgress?.(null),
-    // The table goes to stdout on some builds and stderr on others; collect
-    // both and let the line parser pick out what it recognises.
-    onStdout: (text) => {
-      output += text
-    },
-    onStderr: (text) => {
-      output += text
+    if (code !== 0) {
+      throw new SidecarProcessError(
+        `parakeet-cli exited with ${signalName ? `signal ${signalName}` : `code ${code}`}`,
+        usefulStderr(stderrTail)
+      )
     }
-  })
-
-  if (code !== 0) {
-    throw new SidecarProcessError(
-      `parakeet-cli exited with ${signalName ? `signal ${signalName}` : `code ${code}`}`,
-      usefulStderr(stderrTail)
-    )
+    if (candidate && !acceleratorWasUsed(output, candidate.backend)) throw new Error('GPU backend was not initialized')
+    const words = parseTokenTable(output)
+    if (candidate && words.length === 0) throw new Error('GPU candidate returned no words')
+    return words
   }
 
-  const words = parseTokenTable(output)
+  let words: TranscriptWord[] | null = null
+  const candidate = acceleratorCandidate('parakeet-cli', options)
+  if (candidate) {
+    try {
+      words = await run(candidate.exe, candidate)
+      options.onBackendUsed?.(candidate.backend)
+      console.info('[asr] parakeet backend: ' + candidate.backend)
+    } catch (err) {
+      if (signal?.aborted) throw err
+      disableAcceleratorCandidate('parakeet-cli', candidate, err)
+    }
+  }
+  if (words === null) {
+    words = await run(resolveSidecar('parakeet-cli'), null)
+    options.onBackendUsed?.('cpu')
+    console.info('[asr] parakeet backend: CPU')
+  }
 
   onProgress?.(1)
   return {

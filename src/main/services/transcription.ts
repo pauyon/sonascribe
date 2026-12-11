@@ -8,6 +8,7 @@
  */
 
 import type { AsrEngine } from '@shared/models'
+import type { ActiveAsrBackend, AsrBackend, AsrResourceProfile } from '@shared/ipc'
 import { SidecarProcessError } from './process'
 
 /** A word with timings, assembled from whichever sub-word units the engine emits. */
@@ -39,6 +40,10 @@ export interface TranscribeOptions {
   modelPath: string
   /** Language hint. Ignored by engines that always auto-detect. */
   language: string
+  backend: AsrBackend
+  acceleratorDir: string | null
+  resourceProfile: AsrResourceProfile
+  onBackendUsed?: (backend: ActiveAsrBackend) => void
   threads?: number
   /**
    * Fractional progress 0..1, or null when the engine reports none. Parakeet's

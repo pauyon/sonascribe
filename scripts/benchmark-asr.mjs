@@ -15,6 +15,8 @@ import { cpus, freemem, platform, release, tmpdir, totalmem } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { readWavHeader } from './lib/wav-header.mjs'
+import { sampleChildMemory } from './lib/child-memory.mjs'
+import { acceleratorWasUsed } from '../src/main/services/asr-backend.ts'
 
 function values(flag) {
   const result = []
@@ -50,17 +52,24 @@ try {
       const started = performance.now()
       let stderr = ''
       const child = spawn(exe, ['-m', resolve(model), '-f', wav, '-l', 'auto', '-t', String(threads), '-ojf', '-of', outputBase, '-pp', '-sow'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+      const stopMemorySampling = sampleChildMemory(child)
       child.stderr.on('data', (block) => { stderr = (stderr + block.toString()).slice(-40_000) })
-      const code = await new Promise((resolveCode, reject) => {
-        child.once('error', reject)
-        child.once('close', resolveCode)
-      })
+      let code
+      let peakRssBytes
+      try {
+        code = await new Promise((resolveCode, reject) => {
+          child.once('error', reject)
+          child.once('close', resolveCode)
+        })
+      } finally {
+        peakRssBytes = await stopMemorySampling()
+      }
       if (code !== 0) throw new Error(`Whisper exited ${code} for ${fixture.name}`)
-      const gpuDetected = /loaded (?:CUDA|Vulkan|Metal) backend|whisper_backend_init_gpu: device \d+: (?:CUDA|Vulkan|Metal)/i.test(stderr)
+      const gpuDetected = ['cuda', 'vulkan', 'metal'].some((backend) => acceleratorWasUsed(stderr, backend))
       if (expectGpu && !gpuDetected) throw new Error('Candidate silently used CPU; GPU backend was not loaded')
       const wallMs = Math.round(performance.now() - started)
       const parsed = JSON.parse(await readFile(`${outputBase}.json`, 'utf8'))
-      fixture.runs.push({ run: run + 1, cache: run === 0 ? 'first process' : 'warm OS cache', wallMs, rtf: wallMs / info.durationMs, segmentCount: parsed.transcription?.length ?? 0, gpuDetected, peakRssBytes: null })
+      fixture.runs.push({ run: run + 1, cache: run === 0 ? 'first process' : 'warm OS cache', wallMs, rtf: wallMs / info.durationMs, segmentCount: parsed.transcription?.length ?? 0, gpuDetected, peakRssBytes })
     }
     const times = fixture.runs.map((run) => run.wallMs).sort((a, b) => a - b)
     fixture.medianWallMs = times[1]
@@ -74,8 +83,9 @@ try {
     model: { name: basename(model), sha256: await sha256(resolve(model)) },
     platform: platform(), osRelease: release(), cpu: cpus()[0]?.model ?? null,
     cores: cpus().length, totalMemoryBytes: totalmem(), freeMemoryBeforeReportBytes: freemem(),
-    threads, backend: expectGpu ? 'GPU candidate (verified per run)' : 'detected per run', peakRssBytes: null,
-    note: 'Peak child RSS and quality/timestamp metrics were not measured. First process does not guarantee a cold OS file cache.',
+    threads, backend: expectGpu ? 'GPU candidate (verified per run)' : 'detected per run',
+    memoryMethod: platform() === 'linux' ? 'Sampled /proc VmHWM' : platform() === 'win32' ? 'Sampled tasklist working set' : 'Sampled ps RSS',
+    note: 'RSS is sampled and may miss short-lived peaks. Quality/timestamp metrics were not measured. First process does not guarantee a cold OS file cache.',
     fixtures: results
   }
   await writeFile(resolve(out), JSON.stringify(report, null, 2) + '\n')

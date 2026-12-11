@@ -104,8 +104,14 @@ src/
       transcription.ts          engine-neutral ASR types + word→segment grouping
       whisper.ts, parakeet.ts   one runner per engine, same TranscribeOptions/TranscriptionResult
                                 shape; parakeet.ts alone needs audio-chunks.ts + parakeet-parse.ts
+      asr-backend.ts            optional GPU helper resolver and CPU fallback guard; probes the
+                                display adapters and the helper's own reported whisper.cpp
+                                version and ggml backends, so Settings can reject a helper that
+                                cannot serve the chosen device before a job runs
       audio-chunks.ts           silence-aware splitting for Parakeet's per-file memory ceiling —
                                 also what gives long transcriptions real (not indeterminate) progress
+      audio-chunk-plan.ts       resource-aware window sizing and bounded silence cut planning;
+                                the Settings memory profile further caps Parakeet windows
       parakeet-parse.ts         parses parakeet-cli's `--print-segments` token table
       models.ts                 resumable ASR model download/inventory (`<userData>/models/`)
       jobs.ts                   serial transcription queue: one job at a time, AbortController

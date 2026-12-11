@@ -27,6 +27,32 @@ interface ActiveDownload {
 
 const active = new Map<string, ActiveDownload>()
 
+interface VerifiedModel {
+  size: bigint
+  dev: bigint
+  ino: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+  sha256: string
+}
+
+// A full model hash costs hundreds of milliseconds (or seconds on a cold disk).
+// Reuse a successful check only while this exact file is unchanged in this process.
+const verifiedModels = new Map<string, VerifiedModel>()
+
+async function fingerprint(path: string, sha256: string): Promise<VerifiedModel> {
+  const file = await stat(path, { bigint: true })
+  return {
+    size: file.size, dev: file.dev, ino: file.ino,
+    mtimeNs: file.mtimeNs, ctimeNs: file.ctimeNs, sha256
+  }
+}
+
+function sameFingerprint(a: VerifiedModel, b: VerifiedModel): boolean {
+  return a.size === b.size && a.dev === b.dev && a.ino === b.ino &&
+    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.sha256 === b.sha256
+}
+
 function specFor(id: string): ModelSpec {
   const spec = findModel(id)
   if (!spec) throw new ModelDownloadError(`Unknown model: ${id}`)
@@ -51,7 +77,31 @@ async function sizeOf(path: string): Promise<number> {
 }
 
 export async function isModelInstalled(id: string): Promise<boolean> {
-  return verifyModelFile(finalPath(id), specFor(id))
+  const path = finalPath(id)
+  const spec = specFor(id)
+  let before: VerifiedModel
+  try {
+    before = await fingerprint(path, spec.sha256)
+  } catch {
+    verifiedModels.delete(path)
+    return false
+  }
+  if (before.size !== BigInt(spec.sizeBytes)) {
+    verifiedModels.delete(path)
+    return false
+  }
+  const cached = verifiedModels.get(path)
+  if (cached && sameFingerprint(before, cached)) return true
+
+  const valid = await verifyModelFile(path, spec)
+  if (!valid) {
+    verifiedModels.delete(path)
+    return false
+  }
+  // A concurrent write during hashing must not make its result cacheable.
+  const after = await fingerprint(path, spec.sha256).catch(() => null)
+  if (after && sameFingerprint(before, after)) verifiedModels.set(path, after)
+  return after != null && sameFingerprint(before, after)
 }
 
 /** Absolute path to an installed model, or null if it is not present. */
@@ -183,6 +233,9 @@ export async function downloadModel(id: string): Promise<string> {
     }
 
     await rename(part, target)
+    verifiedModels.delete(target)
+    const installed = await fingerprint(target, spec.sha256).catch(() => null)
+    if (installed) verifiedModels.set(target, installed)
     active.delete(id)
     emit('model:progress', {
       modelId: id,
@@ -247,6 +300,7 @@ async function rmRetrying(path: string): Promise<void> {
 /** Removes an installed model and any partial download for it. */
 export async function deleteModel(id: string): Promise<void> {
   cancelModelDownload(id)
+  verifiedModels.delete(finalPath(id))
   await rmRetrying(finalPath(id))
   await rmRetrying(partPath(id))
 }
