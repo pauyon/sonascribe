@@ -369,8 +369,15 @@ body {
    than a janky animation. */
 .editor-rail {
   flex: none;
-  width: 300px;
+  /* Must follow the same variable the shell reserves space with — a fixed
+     width here and a wider --rail-w leaves the floating player dodging a
+     column that isn't that wide. Editor.tsx widens it for the Ask tab. */
+  width: min(var(--rail-w, 300px), 40vw);
   margin-left: 24px;
+  /* Line up with .page's own 38px top padding: the two are flex siblings
+     starting at the same edge, so without this the rail's tab strip rides
+     up level with the page header's buttons. */
+  margin-top: 38px;
   /* Without this, an unshrinkable child (a long speaker name with nothing
      to truncate it, before the .chip__name fix below) forces this column
      wider than 300px regardless of the explicit width above — box-sizing
@@ -378,7 +385,7 @@ body {
   min-width: 0;
   position: sticky;
   top: 20px;
-  height: calc(100vh - 40px);
+  height: calc(100vh - 58px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -393,9 +400,47 @@ body {
    which showed broken-looking partial content. The toggle for this now
    lives in .page__actions, in the header, not inside the rail itself —
    it has to be reachable even while the rail is fully gone. */
+/* The Ask tab's extra width is a luxury for a roomy window. Below this the
+   rail stays at its original 300px: the page column has to keep enough
+   room for the header's buttons, which wrap into a tall stack when
+   starved. */
+@media (max-width: 1400px) {
+  .editor-rail:not(.editor-rail--collapsed) {
+    width: 300px;
+  }
+}
+
+/* Near the minimum window width (main window sets minWidth: 940) two
+   columns stop fitting at all, so the rail goes under the page. */
+@media (max-width: 1040px) {
+  .editor-shell {
+    flex-wrap: wrap;
+  }
+
+  /* Full width, in normal flow, under the page — not sticky, since it is no
+     longer beside anything to stay level with. */
+  .editor-rail:not(.editor-rail--collapsed) {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    margin-top: 8px;
+    position: static;
+    height: auto;
+    max-height: 70vh;
+    overflow: auto;
+  }
+
+  /* --rail-w is an inline style on .editor-shell, so it cannot be overridden
+     from here — reset the offset on the player itself instead. */
+  .player--floating {
+    right: 0;
+  }
+}
+
 .editor-rail--collapsed {
   width: 0;
   margin-left: 0;
+  margin-top: 0;
   padding: 0;
 }
 
@@ -551,8 +596,14 @@ body {
 
 .page__actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
-  flex-shrink: 0;
+  /* Deliberately shrinkable, unlike the rest of the header: these buttons
+     used to refuse to give up width and overflowed the page column
+     entirely, drawing on top of the rail beside it. Wrapping to a second
+     row keeps them inside their own column at any width. */
+  min-width: 0;
 }
 
 /* ---------- controls ---------- */
@@ -2951,15 +3002,6 @@ button.settings-card__row--link:hover {
 
 /* ---------- Ask panel ---------- */
 
-.ask-card {
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-
 .ask__form {
   display: flex;
   gap: 8px;
@@ -4208,7 +4250,20 @@ select {
   gap: 8px;
 }
 
-.page__title-row h1 { margin: 0; }
+.page__title-row h1 {
+  margin: 0;
+  /* A recording title is often a filename — one unbroken 40+ character
+     word. Without this it sets the header's minimum width and starves the
+     action buttons beside it, which then overflow onto the rail. Let it
+     break mid-word instead; the header is the one place a title has to
+     yield. */
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.page__title-row {
+  min-width: 0;
+}
 
 .rec__title-input {
   font-size: var(--fs-h3);
