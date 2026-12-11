@@ -13,7 +13,9 @@ import { cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { readWavHeader } from './lib/wav-header.mjs'
+import { sampleChildMemory } from './lib/child-memory.mjs'
 import { parseTokenTable } from '../src/main/services/parakeet-parse.ts'
+import { acceleratorWasUsed } from '../src/main/services/asr-backend.ts'
 
 function argsFor(flag) {
   const result = []
@@ -83,12 +85,19 @@ try {
         ? ['-m', resolve(model), '-f', wav, '-l', 'en', '-t', String(threads), '-ojf', '-of', outputBase, '-pp', '-sow']
         : ['-m', resolve(model), '-f', wav, '-t', String(threads), '-ps']
       const child = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      const stopMemorySampling = sampleChildMemory(child)
       child.stdout.on('data', (block) => { output += block.toString() })
       child.stderr.on('data', (block) => { output += block.toString() })
-      const code = await new Promise((resolveCode, reject) => {
-        child.once('error', reject)
-        child.once('close', resolveCode)
-      })
+      let code
+      let peakRssBytes
+      try {
+        code = await new Promise((resolveCode, reject) => {
+          child.once('error', reject)
+          child.once('close', resolveCode)
+        })
+      } finally {
+        peakRssBytes = await stopMemorySampling()
+      }
       if (code !== 0) throw new Error(`${exe} exited ${code}: ${output.slice(-2000)}`)
       const wallMs = Math.round(performance.now() - start)
       const segments = engine === 'whisper'
@@ -108,11 +117,12 @@ try {
         : parakeetWords.every((word, index) =>
           word.startMs >= 0 && word.endMs >= word.startMs &&
           (index === 0 || word.startMs >= parakeetWords[index - 1].startMs))
-      const gpuDetected = /loaded (?:CUDA|Vulkan|Metal) backend|whisper_backend_init_gpu: device \d+: (?:CUDA|Vulkan|Metal)|using (?:CUDA|Vulkan|Metal)\d* backend/i.test(output)
+      const gpuBackend = ['cuda', 'vulkan', 'metal'].find((backend) => acceleratorWasUsed(output, backend)) ?? null
+      const gpuDetected = gpuBackend !== null
       if (expectGpu && !gpuDetected) throw new Error('Candidate silently used CPU; GPU backend was not loaded')
       if (engine === 'parakeet' && parakeetWords.length === 0) throw new Error('Parakeet produced no parsed words')
       entry.runs.push({ run: run + 1, wallMs, rtf: wallMs / info.durationMs,
-        gpuDetected, hypothesis, referenceWords: refWords.length, wordErrors: errors,
+        gpuDetected, gpuBackend, peakRssBytes, hypothesis, referenceWords: refWords.length, wordErrors: errors,
         wer: errors / refWords.length, timestampOrderValid,
         modelLoadMs: Number(output.match(/load time\s*=\s*([\d.]+) ms/)?.[1] ?? NaN) || null })
     }
@@ -126,7 +136,8 @@ try {
     platform: platform(), osRelease: release(), cpu: cpus()[0]?.model ?? null,
     totalMemoryBytes: totalmem(), threads, exe: basename(exe), exeSha256: await sha256(exe),
     model: basename(model), modelSha256: await sha256(resolve(model)),
-    note: 'First process is not a guaranteed cold OS cache. Peak RSS, VRAM, and word timestamps are not measured.',
+    memoryMethod: platform() === 'linux' ? 'Sampled /proc VmHWM' : platform() === 'win32' ? 'Sampled tasklist working set' : 'Sampled ps RSS',
+    note: 'First process is not a guaranteed cold OS cache. VRAM and word timestamp error are not measured; short-lived RSS peaks may be missed.',
     fixtures: results }
   await writeFile(resolve(out), JSON.stringify(report, null, 2) + '\n')
   console.log(`Wrote ${out}`)

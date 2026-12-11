@@ -16,7 +16,7 @@ import {
 import { parseTokenTable } from './parakeet-parse'
 import { discardChunks, splitAudio } from './audio-chunks'
 import { runManagedProcess, defaultThreads, SidecarProcessError } from './process'
-import { cudaCandidate, cudaWasUsed, disableCudaCandidate } from './asr-backend'
+import { acceleratorCandidate, acceleratorWasUsed, disableAcceleratorCandidate, type AcceleratorCandidate } from './asr-backend'
 import { isCaptureActive } from './job-resources'
 
 /**
@@ -88,7 +88,7 @@ export async function transcribeWithParakeet(
   options: TranscribeOptions
 ): Promise<TranscriptionResult> {
   const splitStartedAt = performance.now()
-  const chunks = await splitAudio(options.wavPath, { signal: options.signal })
+  const chunks = await splitAudio(options.wavPath, { signal: options.signal, resourceProfile: options.resourceProfile })
   const splitMs = Math.round(performance.now() - splitStartedAt)
 
   if (chunks.length === 1) {
@@ -111,7 +111,7 @@ export async function transcribeWithParakeet(
   const coreBudget = options.threads ?? Math.max(1, isCaptureActive() ? Math.min(2, cpus().length) : cpus().length)
   const planned = planWorkers(chunks[0].endMs - chunks[0].startMs, coreBudget)
   // GPU workers compete for the same VRAM; one process avoids duplicate model loads.
-  const workers = cudaCandidate('parakeet-cli') ? 1 : planned.workers
+  const workers = acceleratorCandidate('parakeet-cli', options) ? 1 : planned.workers
   const threads = Math.max(1, Math.floor(coreBudget / workers))
   console.log(`[parakeet] ${workers} worker(s) at ${threads} thread(s) each`)
 
@@ -338,11 +338,11 @@ async function transcribeOneFile(options: TranscribeOptions): Promise<Transcript
   const { wavPath, modelPath, onProgress, signal } = options
   const threads = options.threads ?? defaultThreads()
 
-  const run = async (exe: string, requireCuda: boolean): Promise<TranscriptWord[]> => {
+  const run = async (exe: string, candidate: AcceleratorCandidate | null): Promise<TranscriptWord[]> => {
     let output = ''
     const { code, signalName, stderrTail } = await runManagedProcess({
       exe,
-      args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps'],
+      args: ['-m', modelPath, '-f', wavPath, '-t', String(threads), '-ps', ...(candidate ? [] : ['-ng'])],
       signal,
       // No progress is reported, so signal indeterminate work rather than
       // leaving the UI showing nothing at all.
@@ -359,25 +359,27 @@ async function transcribeOneFile(options: TranscribeOptions): Promise<Transcript
         usefulStderr(stderrTail)
       )
     }
-    if (requireCuda && !cudaWasUsed(output)) throw new Error('CUDA backend was not initialized')
+    if (candidate && !acceleratorWasUsed(output, candidate.backend)) throw new Error('GPU backend was not initialized')
     const words = parseTokenTable(output)
-    if (requireCuda && words.length === 0) throw new Error('CUDA candidate returned no words')
+    if (candidate && words.length === 0) throw new Error('GPU candidate returned no words')
     return words
   }
 
   let words: TranscriptWord[] | null = null
-  const candidate = cudaCandidate('parakeet-cli')
+  const candidate = acceleratorCandidate('parakeet-cli', options)
   if (candidate) {
     try {
-      words = await run(candidate, true)
-      console.info('[asr] parakeet backend: CUDA')
+      words = await run(candidate.exe, candidate)
+      options.onBackendUsed?.(candidate.backend)
+      console.info('[asr] parakeet backend: ' + candidate.backend)
     } catch (err) {
       if (signal?.aborted) throw err
-      disableCudaCandidate('parakeet', err)
+      disableAcceleratorCandidate('parakeet-cli', candidate, err)
     }
   }
   if (words === null) {
-    words = await run(resolveSidecar('parakeet-cli'), false)
+    words = await run(resolveSidecar('parakeet-cli'), null)
+    options.onBackendUsed?.('cpu')
     console.info('[asr] parakeet backend: CPU')
   }
 

@@ -124,7 +124,7 @@ export default function Settings(): React.JSX.Element {
       <div className="settings-section">
         <h2 className="settings-section__title">Transcription Models</h2>
         {appInfo ? (
-          <ModelPicker availableEngines={appInfo.availableEngines} />
+          <ModelPicker availableEngines={appInfo.availableEngines} platform={appInfo.platform} />
         ) : (
           <p className="recorder__fine">Loading…</p>
         )}

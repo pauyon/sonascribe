@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { runFfmpegCapture, baseArgs, ASR_CHANNELS, ASR_SAMPLE_RATE } from './ffmpeg'
 import { readWavInfo } from './wav'
 import { planBoundaries, planChunkSizing } from './audio-chunk-plan'
+import type { AsrResourceProfile } from '@shared/ipc'
 
 /**
  * Splits long audio into windows a speech engine can actually hold.
@@ -88,12 +89,14 @@ async function findSilences(
  */
 export async function splitAudio(
   wavPath: string,
-  options: { targetMs?: number; maxMs?: number; signal?: AbortSignal } = {}
+  options: { targetMs?: number; maxMs?: number; resourceProfile?: AsrResourceProfile; signal?: AbortSignal } = {}
 ): Promise<AudioChunk[]> {
   const info = await readWavInfo(wavPath)
   const sizing = planChunkSizing(freemem())
-  const targetMs = options.targetMs ?? sizing.targetMs
-  const maxMs = options.maxMs ?? sizing.maxMs
+  const maxMs = options.maxMs ?? (options.resourceProfile === 'low-memory'
+    ? Math.min(sizing.maxMs, 3 * 60_000) : sizing.maxMs)
+  const targetMs = options.targetMs ?? (options.resourceProfile === 'low-memory'
+    ? Math.min(sizing.targetMs, 2 * 60_000, maxMs) : sizing.targetMs)
 
   if (info.durationMs <= maxMs) {
     return [{ startMs: 0, endMs: info.durationMs, path: wavPath }]

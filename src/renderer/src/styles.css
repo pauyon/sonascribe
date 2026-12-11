@@ -1322,6 +1322,14 @@ body {
   line-height: 1.5;
 }
 
+.settings-row__hint--warn {
+  color: var(--warn-text);
+}
+
+.settings-row__path {
+  overflow-wrap: anywhere;
+}
+
 .page__path {
   margin-top: 26px;
   font-size: var(--fs-caption);

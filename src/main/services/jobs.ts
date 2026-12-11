@@ -10,7 +10,8 @@ import {
   getModelIdForEngine,
   getTranscriptionEngine,
   getTranscriptionLanguage,
-  getTranscriptionSettings
+  getTranscriptionSettings,
+  setLastTranscriptionRun
 } from '../db/settings'
 import { resampleForAsr } from './ffmpeg'
 import { resolveModelPath } from './models'
@@ -142,6 +143,7 @@ export function queueTranscription(recordingId: string): void {
   }
 
   const language = getTranscriptionLanguage()
+  const { backend, acceleratorDir, resourceProfile } = getTranscriptionSettings()
   const sourcePath = recording.sourcePath
 
   const controller = new AbortController()
@@ -154,6 +156,7 @@ export function queueTranscription(recordingId: string): void {
 
     const startedAt = performance.now()
     const stages: Record<string, number> = {}
+    const usedBackends = new Set<'cpu' | 'cuda' | 'vulkan' | 'metal'>()
     let outcome: 'complete' | 'failed' | 'cancelled' = 'failed'
 
     setTranscriptStatus(recordingId, 'transcribing')
@@ -180,6 +183,10 @@ export function queueTranscription(recordingId: string): void {
         wavPath: asrTempPath,
         modelPath,
         language,
+        backend,
+        acceleratorDir,
+        resourceProfile,
+        onBackendUsed: (used) => usedBackends.add(used),
         onProgress: (fraction) => progress(recordingId, fraction),
         signal: controller.signal
       })
@@ -206,6 +213,7 @@ export function queueTranscription(recordingId: string): void {
         result.language ?? (language === 'auto' ? null : language),
         buildPreview(result.segments)
       )
+      setLastTranscriptionRun(engine, [...usedBackends])
       stages.saveMs = Math.round(performance.now() - stageStart)
       publishRecording(recordingId)
       outcome = 'complete'

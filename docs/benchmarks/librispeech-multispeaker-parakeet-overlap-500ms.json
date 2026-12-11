@@ -1,0 +1,73 @@
+{
+  "createdAt": "2026-12-10T23:03:22.072Z",
+  "fixture": "multi-speaker-90",
+  "durationMs": 877650,
+  "threads": 16,
+  "boundariesMs": [
+    109260,
+    214662,
+    335587,
+    440856,
+    549652,
+    661610,
+    767653
+  ],
+  "referenceWords": 2424,
+  "baseline": {
+    "overlapMs": 0,
+    "wallMs": 16504,
+    "wordCount": 2280,
+    "wordErrors": 197,
+    "wer": 0.08127062706270627,
+    "timestampOrderValid": true,
+    "windowWordCounts": [
+      300,
+      232,
+      286,
+      309,
+      320,
+      302,
+      280,
+      251
+    ],
+    "windowLastWordGapMs": [
+      220,
+      202,
+      205,
+      469,
+      236,
+      198,
+      283,
+      237
+    ]
+  },
+  "overlapped": {
+    "overlapMs": 500,
+    "wallMs": 16602,
+    "wordCount": 1969,
+    "wordErrors": 498,
+    "wer": 0.20544554455445543,
+    "timestampOrderValid": true,
+    "windowWordCounts": [
+      277,
+      226,
+      305,
+      281,
+      320,
+      270,
+      130,
+      160
+    ],
+    "windowLastWordGapMs": [
+      220,
+      382,
+      385,
+      10729,
+      256,
+      9818,
+      34143,
+      22577
+    ]
+  },
+  "note": "Direct CUDA CLI comparison at identical amplitude-silence cuts. This omits the app tail sweep and is not an end-to-end app timing."
+}

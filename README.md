@@ -299,14 +299,27 @@ so `services/audio-chunks.ts` splits long audio into silence-aware windows
 whose size is capped by available memory (`audio-chunk-plan.ts`). The splitter
 limits concurrent FFmpeg processes, and `parakeet.ts` runs a small worker pool
 over the windows, which is also what
-turns "no progress" into a real, incrementally-climbing percentage. A
-Windows CUDA candidate can be tried by explicitly setting
-`SONASCRIBE_EXPERIMENTAL_CUDA_DIR` to a directory containing both CUDA CLIs
-and their DLLs. `services/asr-backend.ts` verifies that CUDA initialized;
-either engine retries the bundled CPU CLI if the candidate fails. Normal
-installs use the pinned CPU build. Pipeline stage timings are logged without
+turns "no progress" into a real, incrementally-climbing percentage.
+GPU builds can be chosen in Settings by selecting a processing device and a
+folder containing the corresponding `whisper-cli` and/or `parakeet-cli` plus
+their native libraries. Automatic tries the platform's default accelerator
+(CUDA on Windows, Metal on macOS, Vulkan on Linux) when a folder is set;
+otherwise it uses CPU. The earlier Windows
+`SONASCRIBE_EXPERIMENTAL_CUDA_DIR` trial remains available when no folder is
+chosen. `services/asr-backend.ts` checks the selected accelerator actually
+initialized; either engine retries the standard CPU helper if it fails. Before a
+job runs it also asks the helper what it is: `whisper-cli --version` reports the
+whisper.cpp version, and both CLIs print the ggml backends they load, so a helper
+built from a different release or without the chosen backend is reported as a
+mismatch rather than failing mid-job. The display adapters are probed too, so
+choosing CUDA on a machine with no NVIDIA device says so instead of silently
+falling back. A failed probe is not read as absent hardware. Settings shows that
+report, the helper's version and which backend completed the last
+transcription. A Lower memory profile caps Parakeet windows at three minutes;
+Balanced remains the default. CPU only passes the CLIs' `--no-gpu` flag. Normal installs use the pinned CPU
+build on Windows and Linux. Pipeline stage timings are logged without
 audio paths or transcript text; see `docs/benchmarks/README.md` for the
-reproducible speech comparison. A
+reproducible speech comparison, including a three-speaker 14.6-minute fixture. A
 transcript is stored as `utterances`/`words`; `TranscriptPanel.tsx` groups a
 long utterance's words into ~160-character paragraphs for display (split
 only at sentence ends) without touching the stored row, so one five-minute

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { MODELS, type AsrEngine, type ModelDownloadProgress, type ModelStatus } from '@shared/models'
+import type { AsrBackend, AsrResourceProfile } from '@shared/ipc'
+import type { Platform } from '@shared/types'
 import { api, useEvent, useQuery } from '../lib/api'
 import { formatBytes } from '../lib/format'
 import { useAsyncAction } from '../lib/useAsyncAction'
@@ -41,11 +43,14 @@ export function Rating({ value, label }: { value: number; label: string }): Reac
  * platform, rather than offering a choice that can only fail.
  */
 export default function ModelPicker({
-  availableEngines
+  availableEngines, platform
 }: {
   availableEngines: AsrEngine[]
+  platform: Platform
 }): React.JSX.Element {
   const { data: settings, refetch: refetchSettings } = useQuery('transcription:getSettings')
+  const backendEngine = settings && availableEngines.includes(settings.engine) ? settings.engine : availableEngines[0] ?? 'whisper'
+  const { data: backendStatus, refetch: refetchBackendStatus } = useQuery('transcription:getBackendStatus', { engine: backendEngine })
   const { data: statuses, refetch: refetchModels } = useQuery('models:list')
   const [progress, setProgress] = useState<Record<string, ModelDownloadProgress>>({})
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -62,9 +67,18 @@ export default function ModelPicker({
       refetchModels()
     }
   })
+  useEvent('recording:updated', (recording) => {
+    if (recording.transcriptStatus === 'ready') {
+      refetchSettings()
+      refetchBackendStatus()
+    }
+  })
 
   const { error: modelsError, run: actModels } = useAsyncAction(refetchModels)
-  const { error: settingsError, run: actSettings } = useAsyncAction(refetchSettings)
+  const { error: settingsError, run: actSettings } = useAsyncAction(() => {
+    refetchSettings()
+    refetchBackendStatus()
+  })
   const error = downloadError ?? modelsError ?? settingsError
 
   if (availableEngines.length === 0) {
@@ -84,6 +98,19 @@ export default function ModelPicker({
   const selectedInstalled = available.some((m) =>
     settings?.engine === m.engine && settings.modelId[m.engine] === m.id && byId.get(m.id)?.installed
   )
+  const backendOptions: Array<{ value: AsrBackend; label: string }> = [
+    { value: 'auto', label: 'Automatic' },
+    { value: 'cpu', label: 'CPU only' },
+    ...(platform === 'darwin' ? [{ value: 'metal' as const, label: 'Metal' }] : [
+      { value: 'cuda' as const, label: 'CUDA' },
+      { value: 'vulkan' as const, label: 'Vulkan' }
+    ])
+  ]
+
+  async function pickAcceleratorFolder(): Promise<void> {
+    const folder = await api.invoke('transcription:pickAcceleratorFolder')
+    if (folder) await api.invoke('transcription:setSettings', { acceleratorDir: folder })
+  }
 
   return (
     <div>
@@ -191,6 +218,58 @@ export default function ModelPicker({
           </p>
         </section>
       )}
+
+      <section className="settings-row">
+        <label htmlFor="transcription-backend">Processing device</label>
+        <Select
+          id="transcription-backend"
+          value={settings?.backend ?? 'auto'}
+          options={backendOptions}
+          onChange={(backend) => void actSettings(() => api.invoke('transcription:setSettings', { backend: backend as AsrBackend }))}
+        />
+        <p className="settings-row__hint">
+          Automatic uses a GPU helper from the folder below when available, then falls back to CPU.
+          GPU modes need a compatible whisper.cpp build. A failed GPU run is retried on CPU.
+        </p>
+        {backendStatus && (
+          <p
+            className={backendStatus.state === 'ready' || backendStatus.state === 'cpu'
+              ? 'settings-row__hint' : 'settings-row__hint settings-row__hint--warn'}
+            role="status"
+          >
+            {backendStatus.message}
+          </p>
+        )}
+        <button type="button" className="settings-card__hint-action" onClick={() => void actSettings(pickAcceleratorFolder)}>
+          {settings?.acceleratorDir ? 'Change GPU helper folder' : 'Choose GPU helper folder'}
+        </button>
+        {settings?.acceleratorDir && (
+          <>
+            <p className="settings-row__hint settings-row__path" title={settings.acceleratorDir}>{settings.acceleratorDir}</p>
+            <button type="button" className="settings-card__hint-action" onClick={() => void actSettings(() => api.invoke('transcription:setSettings', { acceleratorDir: null }))}>
+              Clear folder
+            </button>
+          </>
+        )}
+        {settings?.lastRun && (
+          <p className="settings-row__hint" role="status">
+            Last {settings.lastRun.engine === 'whisper' ? 'Whisper' : 'Parakeet'} transcription used {settings.lastRun.backends.map((backend) => backend.toUpperCase()).join(' + ')}.
+          </p>
+        )}
+      </section>
+
+      <section className="settings-row">
+        <label htmlFor="transcription-memory">Memory use</label>
+        <Select
+          id="transcription-memory"
+          value={settings?.resourceProfile ?? 'balanced'}
+          options={[{ value: 'balanced', label: 'Balanced' }, { value: 'low-memory', label: 'Lower memory' }]}
+          onChange={(resourceProfile) => void actSettings(() => api.invoke('transcription:setSettings', { resourceProfile: resourceProfile as AsrResourceProfile }))}
+        />
+        <p className="settings-row__hint">
+          Lower memory uses shorter Parakeet windows. It can take longer and may affect words near window boundaries. Whisper handles its own windows.
+        </p>
+      </section>
     </div>
   )
 }

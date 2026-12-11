@@ -1,0 +1,269 @@
+{
+  "createdAt": "2026-12-11T00:00:48.548Z",
+  "fixture": "hard-speaker-90.wav",
+  "fixtureSha256": "64a2b3c72b57a682d1b8f1f4013cff94e3d15108b6025db932f224d3fe11c6fc",
+  "model": "ggml-parakeet-tdt-0.6b-v3-q4_0.bin",
+  "modelSha256": "aa7fe2f5fb47d863ca23e8b1d490632d63a2599f515268b6d6bd656158dad45e",
+  "backend": "cuda",
+  "durationMs": 824250,
+  "targetMs": 120000,
+  "threads": 16,
+  "speechActivity": {
+    "source": "resources/models/segmentation.onnx via sherpa-onnx-offline-speaker-diarization",
+    "diarizeMs": 38753,
+    "windowShiftRatio": 0.25,
+    "segments": 41,
+    "speechMs": 815059,
+    "gaps": 42
+  },
+  "amplitudeSilences": 0,
+  "referenceWords": 2424,
+  "results": {
+    "amplitude": {
+      "boundariesMs": [
+        117750,
+        235500,
+        353250,
+        471000,
+        588750,
+        706500
+      ],
+      "windows": 7,
+      "cutQuality": [
+        {
+          "boundaryMs": 117750,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 2935
+        },
+        {
+          "boundaryMs": 235500,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 1557
+        },
+        {
+          "boundaryMs": 353250,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 9425
+        },
+        {
+          "boundaryMs": 471000,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 6543
+        },
+        {
+          "boundaryMs": 588750,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 10379
+        },
+        {
+          "boundaryMs": 706500,
+          "insideSpeech": true,
+          "msFromSpeechEdge": 267
+        }
+      ],
+      "cutsInsideSpeech": 6,
+      "wordCount": 1237,
+      "wordErrors": 1229,
+      "wer": 0.5070132013201321,
+      "inferenceMs": 14064,
+      "timestampOrderValid": true,
+      "gpuVerifiedWindows": 7,
+      "maxTailGapMs": 61830,
+      "windowDetail": [
+        {
+          "index": 0,
+          "startMs": 0,
+          "endMs": 117750,
+          "words": 217,
+          "ms": 2070,
+          "lastWordEndMs": 114400,
+          "tailGapMs": 3350,
+          "usedGpu": true
+        },
+        {
+          "index": 1,
+          "startMs": 117750,
+          "endMs": 235500,
+          "words": 196,
+          "ms": 2015,
+          "lastWordEndMs": 219030,
+          "tailGapMs": 16470,
+          "usedGpu": true
+        },
+        {
+          "index": 2,
+          "startMs": 235500,
+          "endMs": 353250,
+          "words": 162,
+          "ms": 2096,
+          "lastWordEndMs": 333660,
+          "tailGapMs": 19590,
+          "usedGpu": true
+        },
+        {
+          "index": 3,
+          "startMs": 353250,
+          "endMs": 471000,
+          "words": 176,
+          "ms": 2002,
+          "lastWordEndMs": 470770,
+          "tailGapMs": 230,
+          "usedGpu": true
+        },
+        {
+          "index": 4,
+          "startMs": 471000,
+          "endMs": 588750,
+          "words": 172,
+          "ms": 1957,
+          "lastWordEndMs": 526920,
+          "tailGapMs": 61830,
+          "usedGpu": true
+        },
+        {
+          "index": 5,
+          "startMs": 588750,
+          "endMs": 706500,
+          "words": 142,
+          "ms": 1957,
+          "lastWordEndMs": 688110,
+          "tailGapMs": 18390,
+          "usedGpu": true
+        },
+        {
+          "index": 6,
+          "startMs": 706500,
+          "endMs": 824250,
+          "words": 169,
+          "ms": 1967,
+          "lastWordEndMs": 803060,
+          "tailGapMs": 21190,
+          "usedGpu": true
+        }
+      ]
+    },
+    "vad": {
+      "boundariesMs": [
+        114587,
+        237268,
+        362726,
+        477729,
+        578101,
+        706090
+      ],
+      "windows": 7,
+      "cutQuality": [
+        {
+          "boundaryMs": 114587,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 228
+        },
+        {
+          "boundaryMs": 237268,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 211
+        },
+        {
+          "boundaryMs": 362726,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 50
+        },
+        {
+          "boundaryMs": 477729,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 185
+        },
+        {
+          "boundaryMs": 578101,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 270
+        },
+        {
+          "boundaryMs": 706090,
+          "insideSpeech": false,
+          "msFromSpeechEdge": 143
+        }
+      ],
+      "cutsInsideSpeech": 0,
+      "wordCount": 1278,
+      "wordErrors": 1196,
+      "wer": 0.4933993399339934,
+      "inferenceMs": 14245,
+      "timestampOrderValid": true,
+      "gpuVerifiedWindows": 7,
+      "maxTailGapMs": 61972,
+      "windowDetail": [
+        {
+          "index": 0,
+          "startMs": 0,
+          "endMs": 114587,
+          "words": 234,
+          "ms": 2068,
+          "lastWordEndMs": 114400,
+          "tailGapMs": 187,
+          "usedGpu": true
+        },
+        {
+          "index": 1,
+          "startMs": 114587,
+          "endMs": 237268,
+          "words": 312,
+          "ms": 2186,
+          "lastWordEndMs": 236907,
+          "tailGapMs": 361,
+          "usedGpu": true
+        },
+        {
+          "index": 2,
+          "startMs": 237268,
+          "endMs": 362726,
+          "words": 144,
+          "ms": 2116,
+          "lastWordEndMs": 362468,
+          "tailGapMs": 258,
+          "usedGpu": true
+        },
+        {
+          "index": 3,
+          "startMs": 362726,
+          "endMs": 477729,
+          "words": 192,
+          "ms": 2027,
+          "lastWordEndMs": 456326,
+          "tailGapMs": 21403,
+          "usedGpu": true
+        },
+        {
+          "index": 4,
+          "startMs": 477729,
+          "endMs": 578101,
+          "words": 122,
+          "ms": 1743,
+          "lastWordEndMs": 516129,
+          "tailGapMs": 61972,
+          "usedGpu": true
+        },
+        {
+          "index": 5,
+          "startMs": 578101,
+          "endMs": 706090,
+          "words": 97,
+          "ms": 2081,
+          "lastWordEndMs": 657381,
+          "tailGapMs": 48709,
+          "usedGpu": true
+        },
+        {
+          "index": 6,
+          "startMs": 706090,
+          "endMs": 824250,
+          "words": 174,
+          "ms": 2023,
+          "lastWordEndMs": 803130,
+          "tailGapMs": 21120,
+          "usedGpu": true
+        }
+      ]
+    }
+  }
+}

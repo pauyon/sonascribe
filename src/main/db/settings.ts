@@ -1,7 +1,9 @@
 import { type AsrEngine, DEFAULT_ENGINE, defaultModelForEngine } from '@shared/models'
 import { DEFAULT_OLLAMA_SERVER_URL, type RagSettings } from '@shared/ollama'
-import type { TranscriptionSettings } from '@shared/ipc'
+import type { ActiveAsrBackend, AsrBackend, AsrResourceProfile, TranscriptionSettings } from '@shared/ipc'
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import { getDb } from './index'
 
 /** Typed accessors over the settings key/value table. */
@@ -17,6 +19,10 @@ const KEYS = {
   libraryId: 'recording.libraryId',
   transcriptionEngine: 'transcription.engine',
   transcriptionLanguage: 'transcription.language',
+  transcriptionBackend: 'transcription.backend',
+  acceleratorDir: 'transcription.acceleratorDir',
+  lastRun: 'transcription.lastRun',
+  resourceProfile: 'transcription.resourceProfile',
   modelIdForEngine: (engine: AsrEngine): string => `transcription.modelId.${engine}`,
   ragEmbeddingModel: 'rag.embeddingModel',
   ragChatModel: 'rag.chatModel',
@@ -193,6 +199,69 @@ export function setTranscriptionLanguage(language: string): void {
   set(KEYS.transcriptionLanguage, language)
 }
 
+const BACKENDS: AsrBackend[] = ['auto', 'cpu', 'cuda', 'vulkan', 'metal']
+
+function backendSupported(backend: AsrBackend): boolean {
+  if (backend === 'metal') return process.platform === 'darwin'
+  if (backend === 'cuda' || backend === 'vulkan') return process.platform !== 'darwin'
+  return true
+}
+
+export function getTranscriptionBackend(): AsrBackend {
+  const value = get(KEYS.transcriptionBackend)
+  return BACKENDS.find((backend) => backend === value && backendSupported(backend)) ?? 'auto'
+}
+
+export function setTranscriptionBackend(backend: AsrBackend): void {
+  if (!BACKENDS.includes(backend)) throw new Error('Unsupported transcription backend')
+  if (!backendSupported(backend)) throw new Error(`${backend} is unavailable on this platform`)
+  set(KEYS.transcriptionBackend, backend)
+}
+
+export function getAcceleratorDir(): string | null {
+  return get(KEYS.acceleratorDir) || null
+}
+
+export function setAcceleratorDir(folder: string | null): void {
+  if (folder === null) {
+    set(KEYS.acceleratorDir, '')
+    return
+  }
+  if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('Choose an existing accelerator folder')
+  }
+  set(KEYS.acceleratorDir, resolve(folder))
+}
+
+const ACTIVE_BACKENDS: ActiveAsrBackend[] = ['cpu', 'cuda', 'vulkan', 'metal']
+
+export function getLastTranscriptionRun(): TranscriptionSettings['lastRun'] {
+  try {
+    const value: unknown = JSON.parse(get(KEYS.lastRun) ?? 'null')
+    if (!value || typeof value !== 'object') return null
+    const run = value as { engine?: unknown; backends?: unknown }
+    if ((run.engine !== 'whisper' && run.engine !== 'parakeet') || !Array.isArray(run.backends)) return null
+    const backends = run.backends.filter((backend): backend is ActiveAsrBackend =>
+      typeof backend === 'string' && ACTIVE_BACKENDS.includes(backend as ActiveAsrBackend))
+    return backends.length > 0 ? { engine: run.engine, backends } : null
+  } catch {
+    return null
+  }
+}
+
+export function setLastTranscriptionRun(engine: AsrEngine, backends: ActiveAsrBackend[]): void {
+  set(KEYS.lastRun, JSON.stringify({ engine, backends: [...new Set(backends)] }))
+}
+
+export function getAsrResourceProfile(): AsrResourceProfile {
+  return get(KEYS.resourceProfile) === 'low-memory' ? 'low-memory' : 'balanced'
+}
+
+export function setAsrResourceProfile(profile: AsrResourceProfile): void {
+  if (profile !== 'balanced' && profile !== 'low-memory') throw new Error('Unsupported transcription resource profile')
+  set(KEYS.resourceProfile, profile)
+}
+
 /** Ollama model used to embed transcript chunks, or null until the user picks one in Settings. */
 export function getRagEmbeddingModel(): string | null {
   return get(KEYS.ragEmbeddingModel)
@@ -233,7 +302,11 @@ export function getTranscriptionSettings(): TranscriptionSettings {
       whisper: getModelIdForEngine('whisper') ?? defaultModelForEngine('whisper'),
       parakeet: getModelIdForEngine('parakeet') ?? defaultModelForEngine('parakeet')
     },
-    language: getTranscriptionLanguage()
+    language: getTranscriptionLanguage(),
+    backend: getTranscriptionBackend(),
+    acceleratorDir: getAcceleratorDir(),
+    lastRun: getLastTranscriptionRun(),
+    resourceProfile: getAsrResourceProfile()
   }
 }
 
