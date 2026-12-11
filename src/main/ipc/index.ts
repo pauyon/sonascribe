@@ -18,6 +18,7 @@ import {
   getRagEmbeddingModel,
   getTranscriptionSettings,
   setAcceleratorDir,
+  setHideFillerWords,
   setAsrResourceProfile,
   setAutoPopOutOnMinimize,
   setCaptureSystemAudio,
@@ -319,6 +320,7 @@ const handlers: Handlers = {
     if (patch.acceleratorDir !== undefined) setAcceleratorDir(patch.acceleratorDir)
     if (patch.backend !== undefined) setTranscriptionBackend(patch.backend)
     if (patch.resourceProfile !== undefined) setAsrResourceProfile(patch.resourceProfile)
+    if (patch.hideFillerWords !== undefined) setHideFillerWords(patch.hideFillerWords)
     return getTranscriptionSettings()
   },
 

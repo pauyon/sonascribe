@@ -3,7 +3,9 @@ import { copyFile, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { Recording, Utterance } from '@shared/types'
 import { EXPORT_FORMATS, type ExportFormat } from '@shared/export'
+import { withoutFillerText, withoutFillerWords } from '@shared/fillers'
 import { getRecording } from '../db/recordings'
+import { getHideFillerWords } from '../db/settings'
 import { getUtterances } from '../db/transcript'
 import { showSaveDialog } from './dialogs'
 
@@ -143,7 +145,28 @@ function toJson(recording: Recording, utterances: Utterance[]): string {
   )
 }
 
-export function renderTranscript(recording: Recording, utterances: Utterance[], format: ExportFormat): string {
+/**
+ * Drops filler words from each line, and the lines that were nothing else.
+ * Timings are untouched, so a subtitle cue still covers the audio it always did.
+ */
+function hideFillers(utterances: Utterance[]): Utterance[] {
+  return utterances
+    .map((u) => ({ ...u, text: withoutFillerText(u.text), words: withoutFillerWords(u.words) }))
+    .filter((u) => u.text.length > 0)
+}
+
+export function renderTranscript(
+  recording: Recording,
+  utterances: Utterance[],
+  format: ExportFormat,
+  hideFillerWords = false
+): string {
+  // JSON is the complete structure, like the portable bundle; the rest is read as prose.
+  const lines = hideFillerWords && format !== 'json' ? hideFillers(utterances) : utterances
+  return renderFormat(recording, lines, format)
+}
+
+function renderFormat(recording: Recording, utterances: Utterance[], format: ExportFormat): string {
   switch (format) {
     case 'txt':
       return toTxt(recording, utterances)
@@ -178,7 +201,7 @@ export async function exportTranscript(recordingId: string, format: ExportFormat
   })
   if (result.canceled || !result.filePath) return null
 
-  await writeFile(result.filePath, renderTranscript(recording, utterances, format), 'utf8')
+  await writeFile(result.filePath, renderTranscript(recording, utterances, format, getHideFillerWords()), 'utf8')
   return result.filePath
 }
 

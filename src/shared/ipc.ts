@@ -331,6 +331,7 @@ export interface ApiSchema {
       backend?: AsrBackend
       acceleratorDir?: string | null
       resourceProfile?: AsrResourceProfile
+      hideFillerWords?: boolean
     }
     response: TranscriptionSettings
   }
@@ -577,6 +578,14 @@ export interface TranscriptionSettings {
   /** Optional folder with GPU-enabled whisper-cli and parakeet-cli binaries and libraries. */
   acceleratorDir: string | null
   resourceProfile: AsrResourceProfile
+  /**
+   * Hides filler words ("um", "uh", "er") from the transcript view, the
+   * clipboard copies and the prose exports. Nothing is re-transcribed and no
+   * row changes: the stored words keep their text and timings, so this is
+   * reversible and playback highlighting stays correct. JSON export and the
+   * portable bundle stay complete on purpose.
+   */
+  hideFillerWords: boolean
   /** The most recent completed job; multiple backends mean fallback occurred mid-job. */
   lastRun: { engine: AsrEngine; backends: ActiveAsrBackend[] } | null
 }

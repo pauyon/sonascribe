@@ -23,6 +23,7 @@ const KEYS = {
   acceleratorDir: 'transcription.acceleratorDir',
   lastRun: 'transcription.lastRun',
   resourceProfile: 'transcription.resourceProfile',
+  hideFillerWords: 'transcription.hideFillerWords',
   modelIdForEngine: (engine: AsrEngine): string => `transcription.modelId.${engine}`,
   ragEmbeddingModel: 'rag.embeddingModel',
   ragChatModel: 'rag.chatModel',
@@ -294,6 +295,15 @@ export function setRagServerUrl(url: string): void {
 }
 
 /** Effective transcription settings, applying defaults for anything not yet chosen. */
+/** Off by default: an upgrade must not silently change what a transcript reads like. */
+export function getHideFillerWords(): boolean {
+  return get(KEYS.hideFillerWords) === 'true'
+}
+
+export function setHideFillerWords(enabled: boolean): void {
+  set(KEYS.hideFillerWords, enabled ? 'true' : 'false')
+}
+
 export function getTranscriptionSettings(): TranscriptionSettings {
   const engine = getTranscriptionEngine() ?? DEFAULT_ENGINE
   return {
@@ -306,7 +316,8 @@ export function getTranscriptionSettings(): TranscriptionSettings {
     backend: getTranscriptionBackend(),
     acceleratorDir: getAcceleratorDir(),
     lastRun: getLastTranscriptionRun(),
-    resourceProfile: getAsrResourceProfile()
+    resourceProfile: getAsrResourceProfile(),
+    hideFillerWords: getHideFillerWords()
   }
 }
 

@@ -8,6 +8,7 @@ import { useAsyncAction } from '../lib/useAsyncAction'
 import Select from './Select'
 import Icon from './Icon'
 import ProgressBar from './ProgressBar'
+import HelpTip from './HelpTip'
 
 /** Languages Whisper's `-l` flag accepts, in the order the picker shows them. Parakeet ignores this entirely. */
 const LANGUAGES = [
@@ -218,6 +219,22 @@ export default function ModelPicker({
           </p>
         </section>
       )}
+
+      <section className="settings-row">
+        <div className="toolbar__toggle-row">
+          <label className="toolbar__toggle">
+            <input
+              type="checkbox"
+              checked={settings?.hideFillerWords ?? false}
+              onChange={(e) =>
+                void actSettings(() => api.invoke('transcription:setSettings', { hideFillerWords: e.target.checked }))
+              }
+            />
+            Hide filler words ("um", "uh", "er")
+          </label>
+          <HelpTip text={'Hides them from the transcript, the clipboard copies and the text, Markdown and subtitle exports. Nothing is re-transcribed and no words are deleted, so you can turn this back off at any time. Editing a line still shows its real text, and the JSON export and portable bundle stay complete. Answers like "uh-huh" and "mm-hmm" are never hidden.'} />
+        </div>
+      </section>
 
       <section className="settings-row">
         <label htmlFor="transcription-backend">Processing device</label>

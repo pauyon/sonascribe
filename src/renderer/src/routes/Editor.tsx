@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { sourceMediaUrl } from '@shared/ipc'
 import { EXPORT_FORMATS } from '@shared/export'
+import { withoutFillerText } from '@shared/fillers'
 import { DEFAULT_MARKER_COLOR } from '@shared/types'
 import { api, useEvent, useQuery } from '../lib/api'
 import { useAudio } from '../lib/useAudio'
@@ -43,6 +44,7 @@ export default function Editor(): React.JSX.Element {
   const navigate = useNavigate()
   const location = useLocation()
   const { data: recording, error, loading, refetch } = useQuery('recordings:get', { id })
+  const { data: transcriptionSettings } = useQuery('transcription:getSettings')
 
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -241,12 +243,15 @@ export default function Editor(): React.JSX.Element {
   /** Tabs only make sense when there's an actual choice — one section alone
       just fills the rail directly, no switcher needed. */
   const showRailTabs = showMarkerChips && showSpeakerChips
+  const hideFillerWords = transcriptionSettings?.hideFillerWords ?? false
   const normalizedSearch = searchQuery.trim().toLowerCase()
   const visibleUtterances = (transcript.utterances ?? []).filter(
     (u) =>
       !speakerDeleteUndo.hiddenUtteranceIds.has(u.id) &&
       (!speakerFilter || u.speaker?.id === speakerFilter) &&
-      (!normalizedSearch || u.text.toLowerCase().includes(normalizedSearch))
+      (!normalizedSearch || u.text.toLowerCase().includes(normalizedSearch)) &&
+      // A line that was nothing but "um" has nothing left to show.
+      (!hideFillerWords || withoutFillerText(u.text).length > 0)
   )
   const speakerBusy = recording.speakerStatus === 'queued' || recording.speakerStatus === 'detecting'
 
@@ -305,10 +310,10 @@ export default function Editor(): React.JSX.Element {
             icon: 'copy',
             label: 'Copy Transcript',
             children: [
-              { label: 'Copy Text', onClick: () => void copy(copyPlainText(transcript.utterances!)) },
-              { label: 'Copy with Timestamps', onClick: () => void copy(copyWithTimestamps(transcript.utterances!)) },
+              { label: 'Copy Text', onClick: () => void copy(copyPlainText(transcript.utterances!, hideFillerWords)) },
+              { label: 'Copy with Timestamps', onClick: () => void copy(copyWithTimestamps(transcript.utterances!, hideFillerWords)) },
               ...(hasSpeakers
-                ? [{ label: 'Copy with Speakers', onClick: () => void copy(copyWithSpeakers(transcript.utterances!)) }]
+                ? [{ label: 'Copy with Speakers', onClick: () => void copy(copyWithSpeakers(transcript.utterances!, hideFillerWords)) }]
                 : [])
             ]
           }
@@ -628,6 +633,7 @@ export default function Editor(): React.JSX.Element {
                 onSplitUtterance={transcript.splitUtterance}
                 markers={markers}
                 highlightQuery={normalizedSearch || undefined}
+                hideFillerWords={hideFillerWords}
                 isolatedSpeakerName={speakerFilter ? (speakers.speakers.find((s) => s.id === speakerFilter)?.displayName ?? null) : null}
               />
             )}
