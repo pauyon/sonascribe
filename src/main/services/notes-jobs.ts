@@ -14,7 +14,7 @@
 import { countTranscriptWords, MIN_TRANSCRIPT_WORDS, NOTES_PROMPT_VERSION } from '@shared/notes'
 import { getAutoNotes, getRagChatModel } from '../db/settings'
 import { getUtterances } from '../db/transcript'
-import { clearIfEmpty, getNotes, getTranscriptRevision, markFailed, markGenerating, saveNotes } from '../db/notes'
+import { getNotes, getTranscriptRevision, markFailed, markGenerating, saveNotes, settleUnfinished } from '../db/notes'
 import { emit } from '../ipc/events'
 import { createJobQueue } from './job-queue'
 import { chat } from './ollama'
@@ -33,7 +33,7 @@ export class NotesConfigError extends Error {}
 const jobQueue = createJobQueue({
   logLabel: '[notes]',
   onDropped: (recordingId) => {
-    clearIfEmpty(recordingId)
+    settleUnfinished(recordingId)
     publish(recordingId)
   }
 })
@@ -58,6 +58,20 @@ function parseResponse(raw: string): { summary: string; keyPoints: Array<{ point
   }
 }
 
+/**
+ * Per-request budget for a notes call.
+ *
+ * The shared default is two minutes, sized for Ask with somebody waiting on
+ * it. That is far too tight here: a section can be 6,000 characters, the
+ * first call of a run also pays the model load (~68s in
+ * docs/benchmarks/notes-spike.md), and an hour of audio is roughly ten calls
+ * — so a long recording reliably timed out on the default. This is a
+ * background job with a Cancel button and its own AbortController, so a
+ * generous ceiling costs nothing: it exists to catch a wedged server, not to
+ * keep anybody waiting.
+ */
+const NOTES_REQUEST_TIMEOUT_MS = 10 * 60_000
+
 async function ask(prompt: string, model: string, signal: AbortSignal): Promise<string> {
   return chat(
     [
@@ -66,7 +80,7 @@ async function ask(prompt: string, model: string, signal: AbortSignal): Promise<
     ],
     model,
     signal,
-    { format: NOTES_SCHEMA, temperature: 0 }
+    { format: NOTES_SCHEMA, temperature: 0, timeoutMs: NOTES_REQUEST_TIMEOUT_MS }
   )
 }
 
@@ -130,7 +144,7 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
 
     if (!saveNotes(recordingId, summary, top, model, NOTES_PROMPT_VERSION, revision)) {
       console.warn(`[notes] discarded a result for ${recordingId}: the transcript changed while it was generating`)
-      clearIfEmpty(recordingId)
+      settleUnfinished(recordingId)
       return
     }
     console.log(`[notes] saved {"sections":${sections.length},"keyPoints":${top.length},"model":"${model}"}`)
@@ -163,7 +177,7 @@ export function enqueueNotes(recordingId: string): void {
         await generate(recordingId, controller.signal)
       } catch (err) {
         if (controller.signal.aborted) {
-          clearIfEmpty(recordingId)
+          settleUnfinished(recordingId)
         } else {
           const message = err instanceof Error ? err.message : 'Note generation failed.'
           console.error(`[notes] ${recordingId}: ${message}`)

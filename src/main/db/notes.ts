@@ -147,8 +147,23 @@ export function saveNotes(
 }
 
 /** Clears a generating/failed marker that holds no notes — used on cancel and at startup. */
-export function clearIfEmpty(recordingId: string): void {
-  getDb().prepare("DELETE FROM recording_notes WHERE recording_id = ? AND notes = ''").run(recordingId)
+/**
+ * Puts one recording's row back to a resting state after a run that never
+ * finished — cancelled, aborted, or discarded because the transcript moved.
+ *
+ * A row with no notes yet is only a status marker, so it goes. A row that
+ * still holds previously saved notes keeps them and returns to 'ready':
+ * `markGenerating` left those notes in place and only flipped the status, so
+ * deleting nothing and clearing nothing would strand it on 'generating'
+ * until the next startup sweep. Same two statements as
+ * `resolveInterruptedNotes`, scoped to one recording.
+ */
+export function settleUnfinished(recordingId: string): void {
+  const db = getDb()
+  db.prepare("DELETE FROM recording_notes WHERE recording_id = ? AND notes = ''").run(recordingId)
+  db.prepare(
+    "UPDATE recording_notes SET status = 'ready', error = NULL WHERE recording_id = ? AND status = 'generating'"
+  ).run(recordingId)
 }
 
 /**
