@@ -72,16 +72,35 @@ function parseResponse(raw: string): { summary: string; keyPoints: Array<{ point
  */
 const NOTES_REQUEST_TIMEOUT_MS = 10 * 60_000
 
-async function ask(prompt: string, model: string, signal: AbortSignal): Promise<string> {
-  return chat(
-    [
-      { role: 'system', content: NOTES_SYSTEM },
-      { role: 'user', content: prompt }
-    ],
-    model,
-    signal,
-    { format: NOTES_SCHEMA, temperature: 0, timeoutMs: NOTES_REQUEST_TIMEOUT_MS }
-  )
+async function ask(prompt: string, model: string, signal: AbortSignal, stage: string): Promise<string> {
+  const startedAt = performance.now()
+  let reported = false
+  try {
+    return await chat(
+      [
+        { role: 'system', content: NOTES_SYSTEM },
+        { role: 'user', content: prompt }
+      ],
+      model,
+      signal,
+      {
+        format: NOTES_SCHEMA,
+        temperature: 0,
+        timeoutMs: NOTES_REQUEST_TIMEOUT_MS,
+        onMetrics: (metrics) => {
+          reported = true
+          console.info(`[notes] timing ${JSON.stringify({ stage, ...metrics })}`)
+        }
+      }
+    )
+  } finally {
+    if (!reported) {
+      console.info(`[notes] timing ${JSON.stringify({
+        stage, wallMs: Math.round(performance.now() - startedAt),
+        outcome: signal.aborted ? 'cancelled' : 'failed'
+      })}`)
+    }
+  }
 }
 
 async function generate(recordingId: string, signal: AbortSignal): Promise<void> {
@@ -108,6 +127,7 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
   // one for the whole of run(). Acquiring a second deadlocked the job against
   // the slot it was already inside.
   const sections = sectionize(utterances)
+  console.info(`[notes] processing ${sections.length} section(s)`)
   {
     const summaries: string[] = []
     const keyPoints = []
@@ -115,7 +135,7 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
     for (const [index, section] of sections.entries()) {
       signal.throwIfAborted()
       progress(recordingId, index / (sections.length + 1))
-      const parsed = parseResponse(await ask(sectionPrompt(section), model, signal))
+      const parsed = parseResponse(await ask(sectionPrompt(section), model, signal, `section ${index + 1}/${sections.length}`))
       if (!parsed) {
         console.warn(`[notes] section ${index + 1}/${sections.length} returned an unusable response; skipping it`)
         continue
@@ -132,7 +152,7 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
     // One section needs no reduction; its own summary is the recording's.
     let summary = summaries[0]
     if (summaries.length > 1) {
-      const reduced = parseResponse(await ask(reducePrompt(summaries), model, signal))
+      const reduced = parseResponse(await ask(reducePrompt(summaries), model, signal, 'reduce'))
       // A failed reduction still beats no notes: fall back to the joined parts.
       summary = reduced?.summary ?? summaries.join(' ')
     }
@@ -166,6 +186,7 @@ export function enqueueNotes(recordingId: string): void {
   if (jobQueue.isActive(recordingId)) return
 
   const controller = new AbortController()
+  const queuedAt = performance.now()
   markGenerating(recordingId)
   publish(recordingId)
 
@@ -173,6 +194,8 @@ export function enqueueNotes(recordingId: string): void {
     recordingId,
     controller,
     run: async () => {
+      const startedAt = performance.now()
+      console.info(`[notes] queue wait ${Math.round(startedAt - queuedAt)}ms`)
       try {
         await generate(recordingId, controller.signal)
       } catch (err) {
@@ -184,6 +207,7 @@ export function enqueueNotes(recordingId: string): void {
           markFailed(recordingId, message)
         }
       } finally {
+        console.info(`[notes] job elapsed ${Math.round(performance.now() - startedAt)}ms`)
         progress(recordingId, null)
         publish(recordingId)
       }

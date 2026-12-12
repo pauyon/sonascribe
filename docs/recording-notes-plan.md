@@ -155,6 +155,9 @@ Two consequences carried into the sections above: resolve quotes by search, and
 treat 4.5 GB peak as a hard reason to gate generation against transcription.
 Still open: whether a summary of a **real meeting** is useful — LibriSpeech is
 read prose, so the mechanics transfer but the usefulness judgement does not.
+The [73.5-minute latency audit](benchmarks/notes-long-latency-audit.md) measures
+the implemented production prompt on repeated public text; real-meeting quality
+and a trace from a slow user recording are still open.
 
 ### What the spike measured (original gate, kept for reference)
 

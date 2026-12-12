@@ -1,10 +1,13 @@
 # SonaScribe implementation progress
 
-## Proposed next feature
+## Recording notes
 
-[Recording notes and insights](recording-notes-plan.md) proposes Ollama-generated
-summaries, supported takeaways and suggested actions in tabs beside the existing
-transcript and Ask panel. This is a plan, not an implemented feature.
+[Recording notes](recording-notes-plan.md) now have a first version: Ollama
+generates a saved summary and verified key points beside the transcript.
+Suggested actions and broader Insights remain deferred. The
+[long-recording latency audit](benchmarks/notes-long-latency-audit.md) measures
+the current serial generation path and records remaining performance and
+coverage work.
 
 ## Follow-up fixes — 2026-12-10
 

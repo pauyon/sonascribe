@@ -41,6 +41,12 @@ interface OllamaEmbedResponse {
 
 interface OllamaChatResponse {
   message: { role: string; content: string }
+  total_duration?: number
+  load_duration?: number
+  prompt_eval_duration?: number
+  eval_duration?: number
+  prompt_eval_count?: number
+  eval_count?: number
 }
 
 async function isReachable(baseUrl: string): Promise<boolean> {
@@ -296,6 +302,23 @@ export interface ChatOptions {
    * `notes-jobs.ts`.
    */
   timeoutMs?: number
+  /** Model timings and token counts only; never includes prompt or response text. */
+  onMetrics?: (metrics: ChatMetrics) => void
+}
+
+export interface ChatMetrics {
+  wallMs: number
+  totalMs: number | null
+  loadMs: number | null
+  promptEvalMs: number | null
+  outputEvalMs: number | null
+  promptTokens: number | null
+  outputTokens: number | null
+}
+
+function durationMs(value: number | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value / 1e6) : null
 }
 
 /**
@@ -320,6 +343,7 @@ export async function chat(
     throw new OllamaError(`Request is too large — over ${MAX_MESSAGE_CHARS} characters in one message`)
   }
   const baseUrl = getRagServerUrl()
+  const startedAt = performance.now()
   const res = await fetch(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -357,5 +381,14 @@ export async function chat(
 
   const body = (await res.json()) as OllamaChatResponse
   if (typeof body?.message?.content !== 'string') throw new OllamaError('Ollama returned an invalid chat response')
+  options?.onMetrics?.({
+    wallMs: Math.round(performance.now() - startedAt),
+    totalMs: durationMs(body.total_duration),
+    loadMs: durationMs(body.load_duration),
+    promptEvalMs: durationMs(body.prompt_eval_duration),
+    outputEvalMs: durationMs(body.eval_duration),
+    promptTokens: body.prompt_eval_count ?? null,
+    outputTokens: body.eval_count ?? null
+  })
   return body.message.content.trim()
 }
