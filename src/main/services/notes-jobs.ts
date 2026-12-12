@@ -172,7 +172,9 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
   const utterances: NoteUtterance[] = getUtterances(recordingId).map((u) => ({
     startMs: u.startMs,
     endMs: u.endMs,
-    text: u.text
+    text: u.text,
+    // Carried for quote placement only; the prompts are built from `text`.
+    words: u.words
   }))
   // The UI hides the card below this floor, so reaching here means something
   // bypassed it. Kept as a guard, not as the primary gate.

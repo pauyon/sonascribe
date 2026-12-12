@@ -167,3 +167,60 @@ test('batching keeps order, so the summary still reads front to back', () => {
   const items = ['a', 'b', 'c', 'd']
   assert.deepEqual(batchByChars(items, 2).flat(), items)
 })
+
+/** A single long utterance with per-word timings — a real imported recording
+    came back from the engine exactly like this, one row for 24 minutes. */
+const oneLongUtterance = [
+  {
+    startMs: 480,
+    endMs: 600_000,
+    text: 'We opened with the budget, then Dana raised the signing certificate, and we closed on hiring.',
+    words: [
+      ['We', 480], ['opened', 900], ['with', 1200], ['the', 1500], ['budget,', 1800],
+      ['then', 300_000], ['Dana', 300_400], ['raised', 300_900], ['the', 301_200],
+      ['signing', 301_600], ['certificate,', 302_000],
+      ['and', 590_000], ['we', 590_300], ['closed', 590_700], ['on', 591_000], ['hiring.', 591_400]
+    ].map(([text, startMs]) => ({ text, startMs, endMs: startMs + 300 }))
+  }
+]
+
+test('a quote inside a long utterance resolves to when it was said, not the line start', () => {
+  const span = resolveQuote('Dana raised the signing certificate', oneLongUtterance)
+
+  // The utterance starts at 480ms. Without word timings every key point in a
+  // 24-minute recording resolved there, so they all jumped to 0:00.
+  assert.ok(span, 'the quote is really in the transcript')
+  assert.equal(span.startMs, 300_400)
+  assert.equal(span.endMs, 302_300)
+})
+
+test('a quote at the end of a long utterance does not resolve to its beginning', () => {
+  const span = resolveQuote('we closed on hiring', oneLongUtterance)
+  assert.equal(span.startMs, 590_300)
+})
+
+test('a quote still resolves when the transcript has no word timings', () => {
+  // Older transcripts, and any engine that returns none: the line span is
+  // coarse but correct, and must keep working.
+  const withoutWords = oneLongUtterance.map(({ words, ...rest }) => rest)
+  const span = resolveQuote('Dana raised the signing certificate', withoutWords)
+  assert.deepEqual(span, { startMs: 480, endMs: 600_000 })
+})
+
+test('a real quote survives words that do not reassemble into the line text', () => {
+  // The model quotes the utterance text it was shown. If the word list is
+  // incomplete, falling back to the line is what stops a genuine quote being
+  // dropped as a fabrication.
+  const gappy = [
+    {
+      ...oneLongUtterance[0],
+      words: [{ text: 'We', startMs: 480, endMs: 780 }]
+    }
+  ]
+  const span = resolveQuote('Dana raised the signing certificate', gappy)
+  assert.deepEqual(span, { startMs: 480, endMs: 600_000 }, 'falls back to the line')
+})
+
+test('a fabricated quote is still rejected when word timings exist', () => {
+  assert.equal(resolveQuote('Dana approved the entire budget personally', oneLongUtterance), null)
+})

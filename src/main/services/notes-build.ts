@@ -12,6 +12,15 @@ export interface NoteUtterance {
   startMs: number
   endMs: number
   text: string
+  /**
+   * The line’s own words with their timings, when the transcript has them.
+   *
+   * Only used to place a quote in time — the model is never shown these. An
+   * ASR engine can return a whole recording as one utterance (a real imported
+   * file here came back as a single 24-minute row), and then an utterance span
+   * is useless: every key point in the recording resolves to 0:00.
+   */
+  words?: ReadonlyArray<{ text: string; startMs: number; endMs: number }>
 }
 
 /** A raw key point as the model returns it, before any verification. */
@@ -74,30 +83,72 @@ export function resolveQuote(quote: string, utterances: NoteUtterance[]): { star
   const needle = normalize(quote)
   if (needle.length < 12) return null
 
-  // Build the joined text once, remembering where each utterance starts in it,
-  // so a quote crossing a boundary still resolves.
+  // Words first, because they place the quote at the moment it was said
+  // rather than at the start of whatever line holds it. Falling back to the
+  // lines matters and is not just belt-and-braces: the model quotes from the
+  // utterance text it was shown, and a word list that does not reassemble into
+  // exactly that text would otherwise drop a perfectly real quote.
+  return locateQuote(needle, wordSegments(utterances)) ?? locateQuote(needle, lineSegments(utterances))
+}
+
+/** A stretch of transcript with a time range, as `locateQuote` searches it. */
+interface TimedSegment {
+  text: string
+  startMs: number
+  endMs: number
+}
+
+function wordSegments(utterances: NoteUtterance[]): TimedSegment[] {
+  const segments: TimedSegment[] = []
+  for (const utterance of utterances) {
+    for (const word of utterance.words ?? []) {
+      const text = normalize(word.text)
+      if (text) segments.push({ text, startMs: word.startMs, endMs: word.endMs })
+    }
+  }
+  return segments
+}
+
+function lineSegments(utterances: NoteUtterance[]): TimedSegment[] {
+  const segments: TimedSegment[] = []
+  for (const utterance of utterances) {
+    const text = normalize(utterance.text)
+    if (text) segments.push({ text, startMs: utterance.startMs, endMs: utterance.endMs })
+  }
+  return segments
+}
+
+/**
+ * Finds a normalized quote in a sequence of timed segments.
+ *
+ * The segments are joined once and searched as one string, so a quote running
+ * across several of them — words, or whole lines — still resolves. Returns
+ * null when the quote appears nowhere, which is the signal to drop the key
+ * point: that is the check that catches fabrication.
+ */
+function locateQuote(needle: string, segments: TimedSegment[]): { startMs: number; endMs: number } | null {
+  if (segments.length === 0) return null
+
   const bounds: Array<{ at: number; index: number }> = []
   let joined = ''
-  for (const [index, utterance] of utterances.entries()) {
-    const piece = normalize(utterance.text)
-    if (!piece) continue
+  for (const [index, segment] of segments.entries()) {
     if (joined) joined += ' '
     bounds.push({ at: joined.length, index })
-    joined += piece
+    joined += segment.text
   }
 
   const at = joined.indexOf(needle)
   if (at === -1) return null
 
   const end = at + needle.length
-  let first = bounds[0]?.index ?? 0
+  let first = bounds[0].index
   let last = first
   for (const bound of bounds) {
     if (bound.at <= at) first = bound.index
     if (bound.at < end) last = bound.index
   }
 
-  return { startMs: utterances[first].startMs, endMs: utterances[last].endMs }
+  return { startMs: segments[first].startMs, endMs: segments[last].endMs }
 }
 
 /**
