@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  batchByChars,
   MAX_KEY_POINTS,
   resolveQuote,
   sectionize,
@@ -141,4 +142,28 @@ test('kept key points come back in recording order', () => {
 test('no key points at all is not an error', () => {
   assert.deepEqual(spreadKeyPoints([]), [])
   assert.deepEqual(spreadKeyPoints([[], []]), [])
+})
+
+test('reduction batches stay under the per-request limit', () => {
+  // What the audit flagged: one request holding every section summary.
+  const summaries = Array.from({ length: 40 }, (_, i) => `Part ${i} ` + 'x'.repeat(2000))
+  const batches = batchByChars(summaries, 24_000)
+
+  assert.ok(batches.length > 1, 'forty summaries do not fit in one request')
+  assert.equal(batches.flat().length, summaries.length, 'every summary survives batching')
+  for (const batch of batches) {
+    const chars = batch.reduce((n, s) => n + s.length, 0)
+    assert.ok(chars <= 24_000 || batch.length === 1, 'only a lone oversized summary may exceed the limit')
+  }
+})
+
+test('a summary longer than the limit gets a batch of its own rather than being dropped', () => {
+  const batches = batchByChars(['short', 'y'.repeat(30_000), 'also short'], 24_000)
+  assert.equal(batches.flat().length, 3)
+  assert.ok(batches.some((b) => b.length === 1 && b[0].length === 30_000))
+})
+
+test('batching keeps order, so the summary still reads front to back', () => {
+  const items = ['a', 'b', 'c', 'd']
+  assert.deepEqual(batchByChars(items, 2).flat(), items)
 })

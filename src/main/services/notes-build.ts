@@ -119,6 +119,41 @@ export function verifyKeyPoints(raw: RawKeyPoint[], utterances: NoteUtterance[])
 }
 
 /**
+ * Characters of section summary per reduction request.
+ *
+ * Well under `ollama.ts`'s `MAX_MESSAGE_CHARS`, and small enough that the
+ * model is combining a handful of parts rather than skimming a hundred. The
+ * reduction used to join every section summary into one request, which was
+ * safe at 73 minutes and would eventually have thrown on a long enough
+ * recording — see docs/benchmarks/notes-long-latency-audit.md.
+ */
+export const REDUCE_BATCH_CHARS = 24_000
+
+/**
+ * Groups items into batches no longer than `maxChars`, in order.
+ *
+ * An item longer than the limit on its own gets a batch to itself rather than
+ * being split or dropped: the caller can then pass it through untouched
+ * instead of failing, which is what keeps the reduction loop making progress.
+ */
+export function batchByChars(items: string[], maxChars = REDUCE_BATCH_CHARS): string[][] {
+  const batches: string[][] = []
+  let current: string[] = []
+  let used = 0
+  for (const item of items) {
+    if (current.length > 0 && used + item.length > maxChars) {
+      batches.push(current)
+      current = []
+      used = 0
+    }
+    current.push(item)
+    used += item.length
+  }
+  if (current.length > 0) batches.push(current)
+  return batches
+}
+
+/**
  * How many key points a recording keeps.
  *
  * A reading list, not a transcript: more than this and the summary stops

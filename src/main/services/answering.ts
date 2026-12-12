@@ -25,8 +25,20 @@ const ANSWER_MAX_TOKENS = 400
 
 export class AskConfigError extends Error {}
 
-/** Answers a question, grounded in one recording's transcript (`recordingId` given) or the whole library. */
-export async function answerQuestion(question: string, recordingId?: string, signal?: AbortSignal): Promise<AskResult> {
+/**
+ * Answers a question, grounded in one recording's transcript (`recordingId`
+ * given) or the whole library.
+ *
+ * `onToken`, when given, receives the answer as it is generated. It is
+ * advisory: the returned result is still the whole answer with its
+ * citations, which is what gets rendered and kept.
+ */
+export async function answerQuestion(
+  question: string,
+  recordingId?: string,
+  signal?: AbortSignal,
+  onToken?: (chunk: string) => void
+): Promise<AskResult> {
   const trimmed = question.trim()
   if (!trimmed) return { answer: '', citations: [] }
 
@@ -47,7 +59,10 @@ export async function answerQuestion(question: string, recordingId?: string, sig
   }
 
   const messages = buildAskMessages(trimmed, excerpts)
-  const answer = await chat(messages, chatModel, signal, { maxTokens: ANSWER_MAX_TOKENS })
+  const answer = await chat(messages, chatModel, signal, {
+    maxTokens: ANSWER_MAX_TOKENS,
+    ...(onToken === undefined ? {} : { onToken })
+  })
 
   const citations: AskCitation[] = excerpts.map((e) => ({
     recordingId: e.recordingId,

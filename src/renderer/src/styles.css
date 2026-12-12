@@ -3043,6 +3043,13 @@ button.settings-card__row--link:hover {
   gap: 10px;
 }
 
+/* The answer while it is still being written. Dimmed so it reads as
+   in-progress rather than final — the citations are not in yet, and the
+   resolved answer replaces this text when it arrives. */
+.ask__answer--streaming {
+  color: var(--text-muted);
+}
+
 .ask__answer {
   flex: 1;
   margin: 0;

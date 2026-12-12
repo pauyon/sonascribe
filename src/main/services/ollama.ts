@@ -40,7 +40,9 @@ interface OllamaEmbedResponse {
 }
 
 interface OllamaChatResponse {
-  message: { role: string; content: string }
+  message: { role?: string; content: string }
+  /** Only on a streamed response: marks the object carrying the run’s timings. */
+  done?: boolean
   total_duration?: number
   load_duration?: number
   prompt_eval_duration?: number
@@ -304,6 +306,18 @@ export interface ChatOptions {
   timeoutMs?: number
   /** Model timings and token counts only; never includes prompt or response text. */
   onMetrics?: (metrics: ChatMetrics) => void
+  /**
+   * Called with each fragment of the answer as it is generated.
+   *
+   * Passing this is what switches the request to streaming, so a caller that
+   * wants the whole string and nothing else is unaffected. The full answer is
+   * still returned at the end either way — a sink is an addition, not a
+   * replacement, so cancellation and error handling stay in one place.
+   *
+   * Not for use with `format`: a JSON response is only valid once complete,
+   * and nothing can be done with a third of it.
+   */
+  onToken?: (chunk: string) => void
 }
 
 export interface ChatMetrics {
@@ -332,7 +346,13 @@ function durationMs(value: number | undefined): number | null {
  */
 const KEEP_ALIVE = '15m'
 
-/** One-shot (non-streaming) chat completion — see the plan's Verification note on why token streaming is deferred. */
+/**
+ * A chat completion, streamed to `options.onToken` when one is given.
+ *
+ * Streaming does not make the answer arrive sooner; it makes it arrive
+ * visibly, which is the part people experience as speed. A 400-token answer
+ * on a 3B model is several seconds of nothing otherwise.
+ */
 export async function chat(
   messages: ChatMessage[],
   model: string,
@@ -350,7 +370,7 @@ export async function chat(
     body: JSON.stringify({
       model,
       messages,
-      stream: false,
+      stream: options?.onToken !== undefined,
       keep_alive: KEEP_ALIVE,
       ...(options?.format === undefined ? {} : { format: options.format }),
       ...(options?.temperature === undefined && options?.maxTokens === undefined
@@ -379,7 +399,10 @@ export async function chat(
     throw new OllamaError(await errorMessage(res, 'Chat request failed'))
   }
 
-  const body = (await res.json()) as OllamaChatResponse
+  const body =
+    options?.onToken === undefined
+      ? ((await res.json()) as OllamaChatResponse)
+      : await readStream(res, options.onToken)
   if (typeof body?.message?.content !== 'string') throw new OllamaError('Ollama returned an invalid chat response')
   options?.onMetrics?.({
     wallMs: Math.round(performance.now() - startedAt),
@@ -391,4 +414,76 @@ export async function chat(
     outputTokens: body.eval_count ?? null
   })
   return body.message.content.trim()
+}
+
+/**
+ * Reads a streamed /api/chat response into the same shape as a one-shot one.
+ *
+ * Ollama streams newline-delimited JSON: one object per fragment, the last
+ * carrying `done: true` and the run’s timings. Fragments are accumulated here
+ * so the caller still gets a whole answer, and the final object’s metrics are
+ * preserved — the point of streaming is what the user sees, not a different
+ * contract for callers.
+ *
+ * A line that does not parse is skipped rather than fatal: losing one
+ * fragment of a visible answer is better than discarding the whole run.
+ */
+async function readStream(
+  res: Response,
+  onToken: (chunk: string) => void
+): Promise<OllamaChatResponse> {
+  if (!res.body) throw new OllamaError('Ollama returned an empty chat stream')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffered = ''
+  let answer = ''
+  let last: OllamaChatResponse | null = null
+  /**
+   * Whether any object actually carried a `message.content` field.
+   *
+   * The non-streaming path rejects a response whose content is not a string,
+   * and this has to reject the same bodies: without it, `{"message": {}}`
+   * accumulates to an empty answer and is returned as a successful one. The
+   * test is the field's presence, not its length — a real stream’s final
+   * object legitimately carries an empty string.
+   */
+  let sawContent = false
+
+  const consume = (line: string): void => {
+    const text = line.trim()
+    if (!text) return
+    let parsed: OllamaChatResponse
+    try {
+      parsed = JSON.parse(text) as OllamaChatResponse
+    } catch {
+      return
+    }
+    const chunk = parsed?.message?.content
+    if (typeof chunk === 'string') {
+      sawContent = true
+      if (chunk.length > 0) {
+        answer += chunk
+        onToken(chunk)
+      }
+    }
+    if (parsed?.done) last = parsed
+  }
+
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffered += decoder.decode(value, { stream: true })
+    let newline = buffered.indexOf('\n')
+    while (newline !== -1) {
+      consume(buffered.slice(0, newline))
+      buffered = buffered.slice(newline + 1)
+      newline = buffered.indexOf('\n')
+    }
+  }
+  consume(buffered)
+  if (!sawContent) throw new OllamaError('Ollama returned an invalid chat response')
+
+  // The terminating object carries no content of its own, so the answer has
+  // to come from what was accumulated.
+  return { ...(last ?? {}), message: { content: answer } } as OllamaChatResponse
 }

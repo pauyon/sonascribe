@@ -24,6 +24,7 @@ import {
   NOTES_SYSTEM,
   reducePrompt,
   sectionPrompt,
+  batchByChars,
   sectionize,
   spreadKeyPoints,
   verifyKeyPoints,
@@ -121,6 +122,49 @@ async function ask(
   }
 }
 
+/**
+ * Combines section summaries into one, in as many passes as it takes.
+ *
+ * A single request holding every section summary is what the audit flagged:
+ * fine at 73 minutes, but `ollama.ts` rejects a message over 100,000
+ * characters, so a long enough recording would have failed at the last step
+ * with every section already paid for. Reducing in batches and then reducing
+ * the results bounds each request instead.
+ *
+ * Every failure here falls back to joining rather than throwing: a clumsy
+ * summary beats losing a whole run of model work.
+ */
+async function reduce(summaries: string[], model: string, signal: AbortSignal): Promise<string> {
+  let level = summaries
+  let pass = 0
+
+  while (level.length > 1) {
+    const batches = batchByChars(level)
+    const next: string[] = []
+
+    for (const [index, batch] of batches.entries()) {
+      signal.throwIfAborted()
+      // A batch of one is already as reduced as it can get — and asking the
+      // model to combine a single part just paraphrases it.
+      if (batch.length === 1) {
+        next.push(batch[0])
+        continue
+      }
+      const stage = `reduce ${pass + 1}.${index + 1}/${batches.length}`
+      const parsed = parseResponse(await ask(reducePrompt(batch), model, signal, stage))
+      next.push(parsed?.summary ?? batch.join(' '))
+    }
+
+    // No progress means every batch held one oversized summary, so another
+    // pass would loop forever. Join what is left and be done.
+    if (next.length >= level.length) return next.join(' ')
+    level = next
+    pass += 1
+  }
+
+  return level[0]
+}
+
 async function generate(recordingId: string, signal: AbortSignal): Promise<void> {
   const model = getRagChatModel()
   if (!model) throw new NotesConfigError('Pick a chat model in Settings → Knowledge Base first.')
@@ -184,12 +228,8 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
     progress(recordingId, sections.length / (sections.length + 1))
 
     // One section needs no reduction; its own summary is the recording's.
-    let summary = summaries[0]
-    if (summaries.length > 1) {
-      const reduced = parseResponse(await ask(reducePrompt(summaries), model, signal, 'reduce'))
-      // A failed reduction still beats no notes: fall back to the joined parts.
-      summary = reduced?.summary ?? summaries.join(' ')
-    }
+    const summary =
+      summaries.length > 1 ? await reduce(summaries, model, signal) : summaries[0]
 
     // Key points keep the section-level quotes, which are verified against the
     // transcript itself. The reduction pass quotes *summaries*, not the

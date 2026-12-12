@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import type { NoteKeyPoint, NotesState } from '@shared/notes'
 import { formatDate, formatDuration } from '../lib/format'
 
@@ -36,6 +36,8 @@ export default function NotesPanel({
   const notes = state?.notes ?? null
   const stale = state?.stale ?? false
   const [copied, setCopied] = useState(false)
+  /** Where the setup link below should return to — see routes/Settings.tsx. */
+  const { pathname } = useLocation()
 
   /**
    * Key points in recording order.
@@ -109,7 +111,10 @@ export default function NotesPanel({
           {!error && !canGenerate && (
             <>
               A summary needs a chat model.{' '}
-              <Link to="/settings">Choose one in Settings → Knowledge Base</Link>, then come back.
+              <Link to="/settings" state={{ from: pathname }}>
+                Choose one in Settings → Knowledge Base
+              </Link>
+              , and come straight back.
             </>
           )}
         </p>

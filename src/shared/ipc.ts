@@ -609,6 +609,15 @@ export interface TranscriptionSettings {
 
 /** Payloads pushed from main to renderer. */
 export interface EventSchema {
+  /**
+   * A fragment of an in-flight answer, as the model produces it.
+   *
+   * Carries `requestId` because every window receives every event: a panel
+   * shows only the fragments belonging to the question it asked. The
+   * `ask:ask` call still resolves with the whole answer and its citations,
+   * so this is for showing progress, never the record of what was said.
+   */
+  'ask:token': { requestId: string; chunk: string }
   /** A recording row changed: status, duration or title. */
   'recording:updated': Recording
   /** Fine-grained progress for an in-flight ingest job. */
@@ -772,6 +781,7 @@ export const CHANNELS = [
 ] as const satisfies readonly Channel[]
 
 export const EVENTS = [
+  'ask:token',
   'recording:updated',
   'import:progress',
   'recording:started',
