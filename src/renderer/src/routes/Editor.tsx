@@ -5,6 +5,7 @@ import { EXPORT_FORMATS } from '@shared/export'
 import { withoutFillerText } from '@shared/fillers'
 import { DEFAULT_MARKER_COLOR } from '@shared/types'
 import { api, useEvent, useQuery } from '../lib/api'
+import { tabIndexFor, tabStripKeyDown } from '../lib/tabStrip'
 import { useAudio } from '../lib/useAudio'
 import { useCutAwarePlayback } from '../lib/useCutAwarePlayback'
 import { useMarkers } from '../lib/useMarkers'
@@ -15,7 +16,7 @@ import { useAsyncAction } from '../lib/useAsyncAction'
 import { usePersistedBoolean } from '../lib/usePersistedBoolean'
 import { copyPlainText, copyWithSpeakers, copyWithTimestamps } from '../lib/transcriptCopy'
 import { cutAt, realToVirtual } from '../lib/cuts'
-import { formatDuration } from '../lib/format'
+import { formatDate, formatDuration } from '../lib/format'
 import StatusPill from '../components/StatusPill'
 import PlayerBar from '../components/PlayerBar'
 import MarkerChips from '../components/MarkerChips'
@@ -41,6 +42,9 @@ import Icon from '../components/Icon'
  */
 const SPEAKER_COUNT_CHOICES = [2, 3, 4, 5, 6]
 
+/** Content tabs in rendered order — `tabStripKeyDown` focuses by index. */
+const CONTENT_TABS = ['summary', 'transcript'] as const
+
 /** A single recording: playback (respecting any cuts), rename, delete, reveal-in-folder. */
 export default function Editor(): React.JSX.Element {
   const { id = '' } = useParams<{ id: string }>()
@@ -50,7 +54,10 @@ export default function Editor(): React.JSX.Element {
   const { data: transcriptionSettings } = useQuery('transcription:getSettings')
   const { data: ragSettings } = useQuery('rag:getSettings')
   const notes = useNotes(id)
-  const [contentTab, setContentTab] = useState<'summary' | 'transcript'>('summary')
+  /** Null until the saved-notes read decides which view this visit opens on. */
+  const [contentTab, setContentTab] = useState<'summary' | 'transcript' | null>(null)
+  /** A summary finished while the user was reading something else. */
+  const [summaryUnseen, setSummaryUnseen] = useState(false)
 
   const [draftTitle, setDraftTitle] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -189,6 +196,62 @@ export default function Editor(): React.JSX.Element {
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [confirmingDelete])
+
+  /**
+   * Summaries only exist for a transcript long enough to be worth one.
+   *
+   * This also waits on the saved-notes read, so the tab row appears already
+   * showing the right tab instead of flicking from one to the other. Until
+   * then the transcript stands alone, which is what it does for a recording
+   * with no summary anyway.
+   */
+  const summaryAvailable =
+    recording?.transcriptStatus === 'ready' &&
+    Boolean(transcript.utterances) &&
+    !notes.loading &&
+    countTranscriptWords(transcript.utterances ?? []) >= MIN_TRANSCRIPT_WORDS
+
+  /**
+   * Which view this visit opens on, decided once.
+   *
+   * Saved notes are the better first read. Without them the Summary tab is
+   * just a Generate button, and the transcript is what the user came for.
+   * Decided in an effect because both reads are asynchronous, and only while
+   * the choice is still unmade — a notes job finishing in the background must
+   * not pull somebody out of a transcript they are editing.
+   *
+   * Above the early returns below on purpose: a hook that runs only once the
+   * recording has loaded changes the hook count between renders, which React
+   * treats as a fatal error and which blanks the whole page.
+   */
+  useEffect(() => {
+    if (contentTab !== null || !summaryAvailable) return
+    setContentTab(notes.state?.notes ? 'summary' : 'transcript')
+  }, [contentTab, summaryAvailable, notes.state])
+
+  const activeContentTab = contentTab ?? 'transcript'
+
+  /**
+   * Marks the Summary tab when notes arrive mid-visit.
+   *
+   * The rule above says a finishing job must not steal the view, and
+   * automatic summaries are on by default — so without a marker the common
+   * path is to open a fresh recording, land on the transcript, and never
+   * learn that a summary appeared. The marker is the whole of the
+   * notification: it clears as soon as the tab is opened.
+   */
+  const hadNotesBefore = useRef(false)
+  useEffect(() => {
+    const hasNotes = Boolean(notes.state?.notes)
+    if (hasNotes && !hadNotesBefore.current && contentTab !== null && contentTab !== 'summary') {
+      setSummaryUnseen(true)
+    }
+    hadNotesBefore.current = hasNotes
+  }, [notes.state, contentTab])
+
+  useEffect(() => {
+    if (activeContentTab === 'summary') setSummaryUnseen(false)
+  }, [activeContentTab])
 
   if (loading) return <div className="page">Loading…</div>
   if (error) return <div className="page banner banner--error">{error}</div>
@@ -336,11 +399,16 @@ export default function Editor(): React.JSX.Element {
           }
         ]
       : [],
-    // File actions: reveal on disk, export audio and transcript to a file —
-    // the five transcript formats collapse into one flyout for the same reason.
+    // File actions: trim, reveal on disk, export audio and transcript to a
+    // file — the five transcript formats collapse into one flyout.
     [
       ...(recording.sourcePath
         ? ([
+            {
+              icon: 'edit',
+              label: 'Trim audio',
+              onClick: () => navigate(`/recordings/${recording.id}/edit`)
+            },
             {
               icon: 'folder',
               label: 'Reveal in folder',
@@ -387,13 +455,28 @@ export default function Editor(): React.JSX.Element {
     onMarkerColorChange: setMarkerColor
   }
 
+  /**
+   * One phrase for where the generated material has got to.
+   *
+   * `RecordingStatus` (the pill beside it) is about the audio file;
+   * `TranscriptStatus` and the notes lifecycle are independent of it and of
+   * each other, so without this the header could say "Ready" while a summary
+   * was still being written. Ordered most specific first, and no success
+   * wording for work that failed or was cancelled — a failure that reads as
+   * "ready" is worse than no status at all.
+   */
+  const workStatus = ((): string | null => {
+    if (recording.transcriptStatus === 'queued' || recording.transcriptStatus === 'transcribing') {
+      return 'Transcribing'
+    }
+    if (recording.transcriptStatus === 'failed') return 'Transcription failed'
+    if (recording.transcriptStatus !== 'ready') return null
+    if (notes.generating) return 'Creating summary'
+    if (notes.state?.status === 'failed') return 'Summary failed'
+    if (notes.state?.notes) return notes.state.stale ? 'Summary needs update' : 'Summary ready'
+    return 'Transcript ready'
+  })()
   const railOpen = (playbackSrc && (showMarkerChips || showSpeakerChips)) || showAskPanel
-  /** Summaries only exist for a transcript long enough to be worth one. */
-  const summaryAvailable =
-    recording?.transcriptStatus === 'ready' &&
-    Boolean(transcript.utterances) &&
-    countTranscriptWords(transcript.utterances ?? []) >= MIN_TRANSCRIPT_WORDS
-
   return (
     <div
       className="editor-shell"
@@ -412,7 +495,7 @@ export default function Editor(): React.JSX.Element {
               </Link>
               {draftTitle === null ? (
                 <div className="page__title-row">
-                  <h1>{recording.title}</h1>
+                  <h1 title={recording.title}>{recording.title}</h1>
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDraftTitle(recording.title)} aria-label="Rename recording">
                     Rename
                   </button>
@@ -433,31 +516,17 @@ export default function Editor(): React.JSX.Element {
               )}
               <p className="page__subtitle">
                 <StatusPill status={recording.status} />
+                <span className="page__meta">{formatDate(recording.createdAt)}</span>
                 <span className="page__meta">{formatDuration(recording.durationMs)}</span>
+                {workStatus && <span className="page__meta">{workStatus}</span>}
               </p>
             </div>
 
+            {/* What is left here acts on the recording as a whole. The
+                transcript-only controls moved into the transcript toolbar:
+                this row sets the header’s width, and crowding it is what
+                pushed the buttons onto the rail. */}
             <div className="page__actions">
-              {recording.sourcePath && (
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => navigate(`/recordings/${recording.id}/edit`)}>
-                  Trim audio
-                </button>
-              )}
-              {hasTranscript && (
-                <IconButton
-                  icon="search"
-                  active={searchOpen}
-                  aria-pressed={searchOpen}
-                  aria-label={searchOpen ? 'Close transcript search' : 'Search transcript'}
-                  title="Search transcript"
-                  onClick={() =>
-                    setSearchOpen((open) => {
-                      if (open) setSearchQuery('')
-                      return !open
-                    })
-                  }
-                />
-              )}
               {hasTranscript && (
                 <IconButton
                   icon="chat"
@@ -477,35 +546,6 @@ export default function Editor(): React.JSX.Element {
                   }}
                 />
               )}
-              {hasTranscript && (
-                <IconButton
-                  icon="speakers"
-                  active={hasSpeakers && transcriptMode === 'speakers'}
-                  disabled={speakerBusy}
-                  aria-pressed={hasSpeakers && transcriptMode === 'speakers'}
-                  aria-label={
-                    !hasSpeakers
-                      ? 'Detect speakers'
-                      : transcriptMode === 'speakers'
-                        ? 'Hide speaker labels'
-                        : 'Show speaker labels'
-                  }
-                  title={
-                    speakerBusy
-                      ? 'Detecting speakers…'
-                      : !hasSpeakers
-                        ? 'Detect speakers'
-                        : transcriptMode === 'speakers'
-                          ? 'Showing speakers & timestamps'
-                          : 'Showing timestamps only'
-                  }
-                  onClick={() =>
-                    hasSpeakers
-                      ? setTranscriptMode((m) => (m === 'speakers' ? 'timestamps' : 'speakers'))
-                      : void speakers.detect()
-                  }
-                />
-              )}
               {(showMarkerChips || showSpeakerChips) && (
                 <IconButton
                   icon="sidebarToggle"
@@ -520,44 +560,7 @@ export default function Editor(): React.JSX.Element {
             </div>
           </header>
 
-          {searchOpen && (
-            <div className="search-bar">
-              <Icon name="search" className="search-bar__icon" />
-              <input
-                type="text"
-                aria-label="Search transcript"
-                className="input search-bar__input"
-                value={searchQuery}
-                autoFocus
-                onFocus={(e) => e.currentTarget.select()}
-                placeholder="Search transcript…"
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    setSearchOpen(false)
-                    setSearchQuery('')
-                  }
-                }}
-              />
-              {normalizedSearch && (
-                <span className="search-bar__count">
-                  {visibleUtterances.length} {visibleUtterances.length === 1 ? 'match' : 'matches'}
-                </span>
-              )}
-              <button
-                type="button"
-                className="search-bar__close"
-                onClick={() => {
-                  setSearchOpen(false)
-                  setSearchQuery('')
-                }}
-                aria-label="Close search"
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-          )}
+
         </div>
 
         {confirmingDelete && (
@@ -645,21 +648,38 @@ export default function Editor(): React.JSX.Element {
             )}
 
             {summaryAvailable && (
-              <div className="content-tabs" role="tablist" aria-label="Recording content">
+              <div
+                className="content-tabs"
+                role="tablist"
+                aria-label="Recording content"
+                onKeyDown={tabStripKeyDown(CONTENT_TABS, activeContentTab, setContentTab)}
+              >
                 <button
                   type="button"
                   role="tab"
+                  id="content-tab-summary"
+                  aria-controls="content-panel-summary"
                   className="content-tab"
-                  aria-selected={contentTab === 'summary'}
+                  aria-selected={activeContentTab === 'summary'}
+                  tabIndex={tabIndexFor(activeContentTab === 'summary')}
                   onClick={() => setContentTab('summary')}
                 >
                   Summary
+                  {summaryUnseen && (
+                    <>
+                      <span className="content-tab__dot" aria-hidden="true" />
+                      <span className="sr-only"> — a new summary is ready</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
                   role="tab"
+                  id="content-tab-transcript"
+                  aria-controls="content-panel-transcript"
                   className="content-tab"
-                  aria-selected={contentTab === 'transcript'}
+                  aria-selected={activeContentTab === 'transcript'}
+                  tabIndex={tabIndexFor(activeContentTab === 'transcript')}
                   onClick={() => setContentTab('transcript')}
                 >
                   Transcript
@@ -668,7 +688,12 @@ export default function Editor(): React.JSX.Element {
             )}
 
             {summaryAvailable && (
-              <div role="tabpanel" hidden={contentTab !== 'summary'}>
+              <div
+                role="tabpanel"
+                id="content-panel-summary"
+                aria-labelledby="content-tab-summary"
+                hidden={activeContentTab !== 'summary'}
+              >
                 <NotesPanel
                   state={notes.state}
                   progress={notes.progress}
@@ -690,7 +715,102 @@ export default function Editor(): React.JSX.Element {
             {/* Hidden rather than unmounted: switching tabs must not discard a
                 half-finished transcript edit, a speaker filter or a search. */}
             {recording.transcriptStatus === 'ready' && transcript.utterances && (
-              <div role="tabpanel" hidden={summaryAvailable && contentTab !== 'transcript'}>
+              <div
+                role="tabpanel"
+                id="content-panel-transcript"
+                aria-labelledby={summaryAvailable ? 'content-tab-transcript' : undefined}
+                hidden={summaryAvailable && activeContentTab !== 'transcript'}
+              >
+              {/* Transcript-scoped controls, beside the transcript they act
+                  on rather than in the page header. Not sticky on purpose:
+                  search filters the list down to its matches instead of
+                  jumping between them, so there is nothing to scroll back
+                  up to the input for. */}
+              <div className="transcript-toolbar">
+                {hasTranscript && (
+                  <IconButton
+                    icon="search"
+                    active={searchOpen}
+                    aria-pressed={searchOpen}
+                    aria-label={searchOpen ? 'Close transcript search' : 'Search transcript'}
+                    title="Search transcript"
+                    onClick={() =>
+                      setSearchOpen((open) => {
+                        if (open) setSearchQuery('')
+                        return !open
+                      })
+                    }
+                  />
+                )}
+                {hasTranscript && (
+                  <IconButton
+                    icon="speakers"
+                    active={hasSpeakers && transcriptMode === 'speakers'}
+                    disabled={speakerBusy}
+                    aria-pressed={hasSpeakers && transcriptMode === 'speakers'}
+                    aria-label={
+                      !hasSpeakers
+                        ? 'Detect speakers'
+                        : transcriptMode === 'speakers'
+                          ? 'Hide speaker labels'
+                          : 'Show speaker labels'
+                    }
+                    title={
+                      speakerBusy
+                        ? 'Detecting speakers…'
+                        : !hasSpeakers
+                          ? 'Detect speakers'
+                          : transcriptMode === 'speakers'
+                            ? 'Showing speakers & timestamps'
+                            : 'Showing timestamps only'
+                    }
+                    onClick={() =>
+                      hasSpeakers
+                        ? setTranscriptMode((m) => (m === 'speakers' ? 'timestamps' : 'speakers'))
+                        : void speakers.detect()
+                    }
+                  />
+                )}
+              </div>
+              {searchOpen && (
+                <div className="search-bar">
+                  <Icon name="search" className="search-bar__icon" />
+                  <input
+                    type="text"
+                    aria-label="Search transcript"
+                    className="input search-bar__input"
+                    value={searchQuery}
+                    autoFocus
+                    onFocus={(e) => e.currentTarget.select()}
+                    placeholder="Search transcript…"
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setSearchOpen(false)
+                        setSearchQuery('')
+                      }
+                    }}
+                  />
+                  {normalizedSearch && (
+                    <span className="search-bar__count">
+                      {visibleUtterances.length} {visibleUtterances.length === 1 ? 'match' : 'matches'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="search-bar__close"
+                    onClick={() => {
+                      setSearchOpen(false)
+                      setSearchQuery('')
+                    }}
+                    aria-label="Close search"
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              )}
+
               <TranscriptPanel
                 utterances={visibleUtterances}
                 currentMs={audio.currentMs}
@@ -725,12 +845,20 @@ export default function Editor(): React.JSX.Element {
       {railOpen && (
         <aside className={railCollapsed ? 'editor-rail editor-rail--collapsed' : 'editor-rail'}>
           {showRailTabs && (
-            <div className="editor-rail__tabs" role="tablist">
+            <div
+              className="editor-rail__tabs"
+              role="tablist"
+              aria-label="Recording structure"
+              onKeyDown={tabStripKeyDown(railTabs, activeRailTab, setRailTab)}
+            >
               {showMarkerChips && (
               <button
                 type="button"
                 role="tab"
+                id="rail-tab-markers"
+                aria-controls="rail-panel-markers"
                 aria-selected={activeRailTab === 'markers'}
+                tabIndex={tabIndexFor(activeRailTab === 'markers')}
                 className={activeRailTab === 'markers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
                 onClick={() => setRailTab('markers')}
               >
@@ -741,7 +869,10 @@ export default function Editor(): React.JSX.Element {
               <button
                 type="button"
                 role="tab"
+                id="rail-tab-speakers"
+                aria-controls="rail-panel-speakers"
                 aria-selected={activeRailTab === 'speakers'}
+                tabIndex={tabIndexFor(activeRailTab === 'speakers')}
                 className={activeRailTab === 'speakers' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
                 onClick={() => setRailTab('speakers')}
               >
@@ -752,7 +883,10 @@ export default function Editor(): React.JSX.Element {
               <button
                 type="button"
                 role="tab"
+                id="rail-tab-ask"
+                aria-controls="rail-panel-ask"
                 aria-selected={activeRailTab === 'ask'}
+                tabIndex={tabIndexFor(activeRailTab === 'ask')}
                 className={activeRailTab === 'ask' ? 'editor-rail__tab editor-rail__tab--active' : 'editor-rail__tab'}
                 onClick={() => setRailTab('ask')}
               >
@@ -768,7 +902,12 @@ export default function Editor(): React.JSX.Element {
               or a merge in progress. Same reasoning as staying mounted
               while the whole rail is collapsed, below. */}
           {showMarkerChips && (
-            <div className="editor-rail__panel" hidden={activeRailTab !== 'markers'}>
+            <div
+              className="editor-rail__panel"
+              id="rail-panel-markers"
+              aria-labelledby={showRailTabs ? 'rail-tab-markers' : undefined}
+              hidden={activeRailTab !== 'markers'}
+            >
               <MarkerChips
                 markers={annotatedMarkers}
                 onJump={(marker) => audio.seek(marker.timeMs)}
@@ -782,7 +921,12 @@ export default function Editor(): React.JSX.Element {
           )}
 
           {showSpeakerChips && (
-            <div className="editor-rail__panel" hidden={activeRailTab !== 'speakers'}>
+            <div
+              className="editor-rail__panel"
+              id="rail-panel-speakers"
+              aria-labelledby={showRailTabs ? 'rail-tab-speakers' : undefined}
+              hidden={activeRailTab !== 'speakers'}
+            >
               <SpeakerChips
                 speakers={visibleSpeakers}
                 utterances={transcript.utterances ?? []}
@@ -798,10 +942,21 @@ export default function Editor(): React.JSX.Element {
           )}
 
           {showAskPanel && (
-            <div className="editor-rail__panel" hidden={activeRailTab !== 'ask'}>
+            <div
+              className="editor-rail__panel"
+              id="rail-panel-ask"
+              aria-labelledby={showRailTabs ? 'rail-tab-ask' : undefined}
+              hidden={activeRailTab !== 'ask'}
+            >
               <AskPanel
                 recordingId={recording.id}
-                onSeek={audio.seek}
+                onSeek={(ms) => {
+                  // Same reasoning as a key point: following a citation is a
+                  // request to check it against the transcript, not just to
+                  // move the playhead behind whatever is on screen.
+                  setContentTab('transcript')
+                  audio.seek(ms)
+                }}
                 onNavigateToRecording={(targetId, ms) =>
                   navigate(`/recordings/${targetId}`, { state: { seekMs: ms } })
                 }
