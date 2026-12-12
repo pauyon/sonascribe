@@ -125,6 +125,17 @@ export interface Recording {
   language: string | null
   /** A short snippet of the transcript, for the library card. Null until a transcript exists. */
   transcriptPreview: string | null
+  /**
+   * The opening of a saved summary, for the library card — bounded in SQL so
+   * listing a large library never reads whole notes. Null when a recording
+   * has no notes, which is every recording that predates them.
+   */
+  summaryPreview: string | null
+  /**
+   * The saved summary is older than the transcript. The card shows the
+   * transcript excerpt instead of presenting stale generated text as current.
+   */
+  summaryStale: boolean
   speakerStatus: SpeakerStatus
   speakerError: string | null
 }

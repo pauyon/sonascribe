@@ -143,6 +143,9 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
 
       {status?.running && (
         <>
+          {/* Two jobs, two groups: one model turns transcripts into something
+              searchable, the other writes text about them. */}
+          <div className="settings-section__title kb-subtitle">Search and Ask</div>
           <div className="settings-card kb-models">
             <div className="settings-card__row">
               <span className="settings-card__row-label">Embedding model</span>
@@ -160,6 +163,19 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
                 align="end"
               />
             </div>
+          </div>
+
+          <div className="settings-section__title kb-subtitle">Recording summaries</div>
+          <div className="settings-card kb-models">
+            <p className="settings-card__hint">
+              A summary and its key points are written by the chat model below, from the
+              recording’s own transcript.{' '}
+              {remoteServer
+                ? 'It runs on the Ollama server set above, which is not this computer.'
+                : 'It runs locally, on this computer.'}{' '}
+              A long recording takes proportionally longer — an hour of audio is many requests,
+              not one.
+            </p>
             <div className="settings-card__row">
               <span className="settings-card__row-label">Chat model</span>
               <Select
@@ -192,6 +208,16 @@ export default function KnowledgeBaseSettings(): React.JSX.Element {
                 Summarize a recording when its transcript finishes
               </label>
             </div>
+            {/* The stored default is on. Saying so matters: somebody reading this
+                page for the first time is being told what already happens, not
+                offered something to switch on. */}
+            <p className="settings-card__hint">
+              {!settings?.chatModel
+                ? 'Choose a chat model to turn this on.'
+                : settings?.autoNotes
+                  ? 'On by default. New transcripts are summarized without being asked.'
+                  : 'Off. You can still summarize a recording from its own page.'}
+            </p>
           </div>
 
           <div className="settings-section__title kb-subtitle">Recommended</div>

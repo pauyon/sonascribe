@@ -29,6 +29,9 @@ interface RecordingRow {
   transcript_preview: string | null
   speaker_status: string
   speaker_error: string | null
+  /** Joined, not stored: present only on the list/get read paths below. */
+  summary_preview?: string | null
+  summary_stale?: number | null
 }
 
 function parseJsonArray<T>(json: string | null): T[] {
@@ -63,21 +66,55 @@ function toRecording(row: RecordingRow): Recording {
     modelId: row.model_id,
     language: row.language,
     transcriptPreview: row.transcript_preview,
+    summaryPreview: row.summary_preview ?? null,
+    summaryStale: row.summary_stale === 1,
     speakerStatus: row.speaker_status as Recording['speakerStatus'],
     speakerError: row.speaker_error
   }
 }
 
+/**
+ * How much of a summary the library card may read.
+ *
+ * Two lines of card, so a couple of hundred characters is already more than
+ * it can show; the cap exists to keep the list payload bounded however long
+ * a summary grows.
+ */
+const SUMMARY_PREVIEW_CHARS = 240
+
+/**
+ * Joins a recording to the opening of its saved summary.
+ *
+ * The summary is bounded here, in SQL, rather than by reading notes and
+ * trimming in JS: a library of a thousand recordings would otherwise parse a
+ * thousand full note payloads to render a two-line card. `summary_stale`
+ * compares the notes' source revision to the transcript's current one — the
+ * same test `db/notes.ts` makes for one recording.
+ *
+ * Only notes that finished are offered: a row still 'generating' has no
+ * summary worth previewing, and a failed one has none at all.
+ */
+const WITH_SUMMARY = /* sql */ `
+  SELECT r.*,
+         substr(json_extract(n.notes, '$.summary'), 1, ${SUMMARY_PREVIEW_CHARS}) AS summary_preview,
+         CASE WHEN n.recording_id IS NOT NULL AND v.revision IS NOT NULL
+                   AND v.revision <> n.source_revision
+              THEN 1 ELSE 0 END AS summary_stale
+    FROM recordings r
+    LEFT JOIN recording_notes n ON n.recording_id = r.id AND n.status = 'ready' AND n.notes <> ''
+    LEFT JOIN transcript_revisions v ON v.recording_id = r.id
+`
+
 export function listRecordings(): Recording[] {
   const rows = getDb()
-    .prepare('SELECT * FROM recordings ORDER BY created_at DESC')
+    .prepare(`${WITH_SUMMARY} ORDER BY r.created_at DESC`)
     .all() as unknown as RecordingRow[]
   return rows.map(toRecording)
 }
 
 export function getRecording(id: string): Recording | null {
   const row = getDb()
-    .prepare('SELECT * FROM recordings WHERE id = ?')
+    .prepare(`${WITH_SUMMARY} WHERE r.id = ?`)
     .get(id) as unknown as RecordingRow | undefined
   return row ? toRecording(row) : null
 }
@@ -99,6 +136,8 @@ export function createRecording(input: CreateRecordingInput): Recording {
     modelId: null,
     language: null,
     transcriptPreview: null,
+    summaryPreview: null,
+    summaryStale: false,
     speakerStatus: 'none',
     speakerError: null
   }
@@ -164,6 +203,10 @@ export function insertRecordingFromBundle(input: BundleRecordingInput): Recordin
     modelId: input.modelId,
     language: input.language,
     transcriptPreview: input.transcriptPreview,
+    // A restored bundle carries no notes: they are generated locally from
+    // the transcript, never exported.
+    summaryPreview: null,
+    summaryStale: false,
     speakerStatus: input.speakerStatus,
     speakerError: null
   }
