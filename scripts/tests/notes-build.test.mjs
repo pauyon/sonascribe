@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  MAX_KEY_POINTS,
   resolveQuote,
   sectionize,
+  spreadKeyPoints,
   verifyKeyPoints
 } from '../../src/main/services/notes-build.ts'
 
@@ -86,4 +88,57 @@ test('an utterance longer than the limit becomes its own section rather than bei
   )
   assert.equal(sections.flat().length, 2)
   assert.equal(sections[0][0].text.length, 9000)
+})
+
+/** One verified key point, as the section loop would have produced it. */
+const point = (section, n) => ({
+  point: `Point ${n} of section ${section}`,
+  quote: `quote ${section}-${n}`,
+  startMs: section * 100_000 + n * 1000,
+  endMs: section * 100_000 + n * 1000 + 500
+})
+
+test('key points from more sections than slots span the whole recording', () => {
+  // The bug this guards: twelve sections of an hour-long recording used to
+  // contribute only their first six, so the back half was never represented.
+  const bySection = Array.from({ length: 12 }, (_, s) => [point(s, 0), point(s, 1)])
+  const kept = spreadKeyPoints(bySection)
+
+  assert.equal(kept.length, MAX_KEY_POINTS)
+  const sections = kept.map((k) => Math.floor(k.startMs / 100_000))
+  assert.equal(sections[0], 0, 'the opening section is represented')
+  assert.equal(sections.at(-1), 11, 'so is the closing one')
+  assert.equal(new Set(sections).size, MAX_KEY_POINTS, 'no section is used twice')
+})
+
+test('fewer sections than slots keeps more than one point from each', () => {
+  const bySection = [
+    [point(0, 0), point(0, 1), point(0, 2)],
+    [point(1, 0), point(1, 1), point(1, 2)]
+  ]
+  const kept = spreadKeyPoints(bySection)
+
+  assert.equal(kept.length, MAX_KEY_POINTS)
+  const perSection = kept.filter((k) => k.startMs < 100_000).length
+  assert.equal(perSection, 3, 'both sections contribute equally')
+})
+
+test('a section that produced nothing does not cost a slot', () => {
+  // A section whose response was unusable, or whose quotes did not verify,
+  // arrives as an empty bucket. It must not silently shrink the list.
+  const bySection = [[point(0, 0)], [], [point(2, 0)], [], [point(4, 0), point(4, 1)]]
+  const kept = spreadKeyPoints(bySection)
+
+  assert.equal(kept.length, 4, 'every available point is kept')
+})
+
+test('kept key points come back in recording order', () => {
+  const kept = spreadKeyPoints([[point(5, 0)], [point(1, 0)], [point(3, 0)]])
+  const times = kept.map((k) => k.startMs)
+  assert.deepEqual(times, [...times].sort((a, b) => a - b))
+})
+
+test('no key points at all is not an error', () => {
+  assert.deepEqual(spreadKeyPoints([]), [])
+  assert.deepEqual(spreadKeyPoints([[], []]), [])
 })

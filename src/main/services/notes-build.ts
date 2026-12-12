@@ -118,6 +118,68 @@ export function verifyKeyPoints(raw: RawKeyPoint[], utterances: NoteUtterance[])
   return kept
 }
 
+/**
+ * How many key points a recording keeps.
+ *
+ * A reading list, not a transcript: more than this and the summary stops
+ * being a summary.
+ */
+export const MAX_KEY_POINTS = 6
+
+/**
+ * Chooses which verified key points to keep, one bucket per section.
+ *
+ * The first implementation flattened every section and took the first six,
+ * which for an hour-long recording meant six points from its opening minutes
+ * and nothing after — see docs/benchmarks/notes-long-latency-audit.md. When
+ * there are more sections than slots, step through the sections evenly so the
+ * kept points span the recording; the first and last sections are always
+ * among them. When there is room for more than one point per section, fill the
+ * rest by passing over the sections again.
+ *
+ * The result is chronological, which is only possible because every quote was
+ * already resolved against the transcript itself.
+ */
+export function spreadKeyPoints(
+  bySection: NoteKeyPoint[][],
+  cap = MAX_KEY_POINTS
+): NoteKeyPoint[] {
+  if (cap < 1) return []
+  // An empty section would otherwise consume one of the evenly spaced slots
+  // and return fewer points than the recording can support.
+  const buckets = bySection.filter((points) => points.length > 0).map((points) => [...points])
+  if (buckets.length === 0) return []
+
+  const visitOrder =
+    buckets.length > cap && cap > 1
+      ? Array.from({ length: cap }, (_, i) => Math.round((i * (buckets.length - 1)) / (cap - 1)))
+      : buckets.map((_, i) => i)
+
+  const picked: NoteKeyPoint[] = []
+  for (const index of visitOrder) {
+    if (picked.length >= cap) break
+    const next = buckets[index].shift()
+    if (next) picked.push(next)
+  }
+
+  // Slots left over, because there were fewer sections than slots. Keep
+  // passing over the sections in order so no single one monopolizes the list.
+  let tookOne = true
+  while (picked.length < cap && tookOne) {
+    tookOne = false
+    for (const bucket of buckets) {
+      if (picked.length >= cap) break
+      const next = bucket.shift()
+      if (next) {
+        picked.push(next)
+        tookOne = true
+      }
+    }
+  }
+
+  return picked.sort((a, b) => a.startMs - b.startMs)
+}
+
 /** The response shape Ollama is constrained to. */
 export const NOTES_SCHEMA = {
   type: 'object',

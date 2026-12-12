@@ -12,6 +12,7 @@
  * deadlocks the job against the slot it is already inside.
  */
 import { countTranscriptWords, MIN_TRANSCRIPT_WORDS, NOTES_PROMPT_VERSION } from '@shared/notes'
+import type { NoteKeyPoint } from '@shared/notes'
 import { getAutoNotes, getRagChatModel } from '../db/settings'
 import { getUtterances } from '../db/transcript'
 import { getNotes, getTranscriptRevision, markFailed, markGenerating, saveNotes, settleUnfinished } from '../db/notes'
@@ -24,6 +25,7 @@ import {
   reducePrompt,
   sectionPrompt,
   sectionize,
+  spreadKeyPoints,
   verifyKeyPoints,
   type NoteUtterance
 } from './notes-build'
@@ -72,7 +74,23 @@ function parseResponse(raw: string): { summary: string; keyPoints: Array<{ point
  */
 const NOTES_REQUEST_TIMEOUT_MS = 10 * 60_000
 
-async function ask(prompt: string, model: string, signal: AbortSignal, stage: string): Promise<string> {
+/**
+ * Temperature for a second attempt at a section the model mangled.
+ *
+ * Sections run at temperature 0 so the same transcript summarizes the same
+ * way twice. That determinism is exactly why a retry cannot also be 0: it
+ * would return the same unparseable body. Low enough to stay close to the
+ * original, non-zero so the attempt is actually a new one.
+ */
+const RETRY_TEMPERATURE = 0.3
+
+async function ask(
+  prompt: string,
+  model: string,
+  signal: AbortSignal,
+  stage: string,
+  temperature = 0
+): Promise<string> {
   const startedAt = performance.now()
   let reported = false
   try {
@@ -85,7 +103,7 @@ async function ask(prompt: string, model: string, signal: AbortSignal, stage: st
       signal,
       {
         format: NOTES_SCHEMA,
-        temperature: 0,
+        temperature,
         timeoutMs: NOTES_REQUEST_TIMEOUT_MS,
         onMetrics: (metrics) => {
           reported = true
@@ -130,18 +148,34 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
   console.info(`[notes] processing ${sections.length} section(s)`)
   {
     const summaries: string[] = []
-    const keyPoints = []
+    // One bucket per section, so the kept points can be spread across the
+    // recording rather than taken from its opening. A section that produced
+    // no verifiable point still gets an (empty) bucket, so the arithmetic
+    // matches the section count.
+    const keyPointsBySection: NoteKeyPoint[][] = []
+    let skippedSections = 0
 
     for (const [index, section] of sections.entries()) {
       signal.throwIfAborted()
       progress(recordingId, index / (sections.length + 1))
-      const parsed = parseResponse(await ask(sectionPrompt(section), model, signal, `section ${index + 1}/${sections.length}`))
+      const label = `section ${index + 1}/${sections.length}`
+      let parsed = parseResponse(await ask(sectionPrompt(section), model, signal, label))
       if (!parsed) {
-        console.warn(`[notes] section ${index + 1}/${sections.length} returned an unusable response; skipping it`)
+        // Retried warm, because the whole section is otherwise missing from
+        // the summary. The retry nudges temperature off zero on purpose: at
+        // zero the model would reproduce the same malformed body.
+        console.warn(`[notes] ${label} returned an unusable response; retrying once`)
+        signal.throwIfAborted()
+        parsed = parseResponse(await ask(sectionPrompt(section), model, signal, `${label} retry`, RETRY_TEMPERATURE))
+      }
+      if (!parsed) {
+        console.warn(`[notes] ${label} failed twice; it is not represented in this summary`)
+        skippedSections += 1
+        keyPointsBySection.push([])
         continue
       }
       summaries.push(parsed.summary)
-      keyPoints.push(...verifyKeyPoints(parsed.keyPoints, section))
+      keyPointsBySection.push(verifyKeyPoints(parsed.keyPoints, section))
     }
 
     if (summaries.length === 0) throw new Error('The model returned nothing usable for any section.')
@@ -160,14 +194,16 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
     // Key points keep the section-level quotes, which are verified against the
     // transcript itself. The reduction pass quotes *summaries*, not the
     // recording, so its key points would resolve to nothing.
-    const top = keyPoints.slice(0, 6)
+    const top = spreadKeyPoints(keyPointsBySection)
 
     if (!saveNotes(recordingId, summary, top, model, NOTES_PROMPT_VERSION, revision)) {
       console.warn(`[notes] discarded a result for ${recordingId}: the transcript changed while it was generating`)
       settleUnfinished(recordingId)
       return
     }
-    console.log(`[notes] saved {"sections":${sections.length},"keyPoints":${top.length},"model":"${model}"}`)
+    console.log(
+      `[notes] saved {"sections":${sections.length},"skippedSections":${skippedSections},"keyPoints":${top.length},"model":"${model}"}`
+    )
   }
 }
 
