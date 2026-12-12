@@ -12,6 +12,7 @@
  * deadlocks the job against the slot it is already inside.
  */
 import { countTranscriptWords, MIN_TRANSCRIPT_WORDS, NOTES_PROMPT_VERSION } from '@shared/notes'
+import type { NoteKeyPoint } from '@shared/notes'
 import { getAutoNotes, getRagChatModel } from '../db/settings'
 import { getUtterances } from '../db/transcript'
 import { getNotes, getTranscriptRevision, markFailed, markGenerating, saveNotes, settleUnfinished } from '../db/notes'
@@ -23,7 +24,9 @@ import {
   NOTES_SYSTEM,
   reducePrompt,
   sectionPrompt,
+  batchByChars,
   sectionize,
+  spreadKeyPoints,
   verifyKeyPoints,
   type NoteUtterance
 } from './notes-build'
@@ -72,16 +75,94 @@ function parseResponse(raw: string): { summary: string; keyPoints: Array<{ point
  */
 const NOTES_REQUEST_TIMEOUT_MS = 10 * 60_000
 
-async function ask(prompt: string, model: string, signal: AbortSignal): Promise<string> {
-  return chat(
-    [
-      { role: 'system', content: NOTES_SYSTEM },
-      { role: 'user', content: prompt }
-    ],
-    model,
-    signal,
-    { format: NOTES_SCHEMA, temperature: 0, timeoutMs: NOTES_REQUEST_TIMEOUT_MS }
-  )
+/**
+ * Temperature for a second attempt at a section the model mangled.
+ *
+ * Sections run at temperature 0 so the same transcript summarizes the same
+ * way twice. That determinism is exactly why a retry cannot also be 0: it
+ * would return the same unparseable body. Low enough to stay close to the
+ * original, non-zero so the attempt is actually a new one.
+ */
+const RETRY_TEMPERATURE = 0.3
+
+async function ask(
+  prompt: string,
+  model: string,
+  signal: AbortSignal,
+  stage: string,
+  temperature = 0
+): Promise<string> {
+  const startedAt = performance.now()
+  let reported = false
+  try {
+    return await chat(
+      [
+        { role: 'system', content: NOTES_SYSTEM },
+        { role: 'user', content: prompt }
+      ],
+      model,
+      signal,
+      {
+        format: NOTES_SCHEMA,
+        temperature,
+        timeoutMs: NOTES_REQUEST_TIMEOUT_MS,
+        onMetrics: (metrics) => {
+          reported = true
+          console.info(`[notes] timing ${JSON.stringify({ stage, ...metrics })}`)
+        }
+      }
+    )
+  } finally {
+    if (!reported) {
+      console.info(`[notes] timing ${JSON.stringify({
+        stage, wallMs: Math.round(performance.now() - startedAt),
+        outcome: signal.aborted ? 'cancelled' : 'failed'
+      })}`)
+    }
+  }
+}
+
+/**
+ * Combines section summaries into one, in as many passes as it takes.
+ *
+ * A single request holding every section summary is what the audit flagged:
+ * fine at 73 minutes, but `ollama.ts` rejects a message over 100,000
+ * characters, so a long enough recording would have failed at the last step
+ * with every section already paid for. Reducing in batches and then reducing
+ * the results bounds each request instead.
+ *
+ * Every failure here falls back to joining rather than throwing: a clumsy
+ * summary beats losing a whole run of model work.
+ */
+async function reduce(summaries: string[], model: string, signal: AbortSignal): Promise<string> {
+  let level = summaries
+  let pass = 0
+
+  while (level.length > 1) {
+    const batches = batchByChars(level)
+    const next: string[] = []
+
+    for (const [index, batch] of batches.entries()) {
+      signal.throwIfAborted()
+      // A batch of one is already as reduced as it can get — and asking the
+      // model to combine a single part just paraphrases it.
+      if (batch.length === 1) {
+        next.push(batch[0])
+        continue
+      }
+      const stage = `reduce ${pass + 1}.${index + 1}/${batches.length}`
+      const parsed = parseResponse(await ask(reducePrompt(batch), model, signal, stage))
+      next.push(parsed?.summary ?? batch.join(' '))
+    }
+
+    // No progress means every batch held one oversized summary, so another
+    // pass would loop forever. Join what is left and be done.
+    if (next.length >= level.length) return next.join(' ')
+    level = next
+    pass += 1
+  }
+
+  return level[0]
 }
 
 async function generate(recordingId: string, signal: AbortSignal): Promise<void> {
@@ -91,7 +172,9 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
   const utterances: NoteUtterance[] = getUtterances(recordingId).map((u) => ({
     startMs: u.startMs,
     endMs: u.endMs,
-    text: u.text
+    text: u.text,
+    // Carried for quote placement only; the prompts are built from `text`.
+    words: u.words
   }))
   // The UI hides the card below this floor, so reaching here means something
   // bypassed it. Kept as a guard, not as the primary gate.
@@ -108,20 +191,37 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
   // one for the whole of run(). Acquiring a second deadlocked the job against
   // the slot it was already inside.
   const sections = sectionize(utterances)
+  console.info(`[notes] processing ${sections.length} section(s)`)
   {
     const summaries: string[] = []
-    const keyPoints = []
+    // One bucket per section, so the kept points can be spread across the
+    // recording rather than taken from its opening. A section that produced
+    // no verifiable point still gets an (empty) bucket, so the arithmetic
+    // matches the section count.
+    const keyPointsBySection: NoteKeyPoint[][] = []
+    let skippedSections = 0
 
     for (const [index, section] of sections.entries()) {
       signal.throwIfAborted()
       progress(recordingId, index / (sections.length + 1))
-      const parsed = parseResponse(await ask(sectionPrompt(section), model, signal))
+      const label = `section ${index + 1}/${sections.length}`
+      let parsed = parseResponse(await ask(sectionPrompt(section), model, signal, label))
       if (!parsed) {
-        console.warn(`[notes] section ${index + 1}/${sections.length} returned an unusable response; skipping it`)
+        // Retried warm, because the whole section is otherwise missing from
+        // the summary. The retry nudges temperature off zero on purpose: at
+        // zero the model would reproduce the same malformed body.
+        console.warn(`[notes] ${label} returned an unusable response; retrying once`)
+        signal.throwIfAborted()
+        parsed = parseResponse(await ask(sectionPrompt(section), model, signal, `${label} retry`, RETRY_TEMPERATURE))
+      }
+      if (!parsed) {
+        console.warn(`[notes] ${label} failed twice; it is not represented in this summary`)
+        skippedSections += 1
+        keyPointsBySection.push([])
         continue
       }
       summaries.push(parsed.summary)
-      keyPoints.push(...verifyKeyPoints(parsed.keyPoints, section))
+      keyPointsBySection.push(verifyKeyPoints(parsed.keyPoints, section))
     }
 
     if (summaries.length === 0) throw new Error('The model returned nothing usable for any section.')
@@ -130,24 +230,22 @@ async function generate(recordingId: string, signal: AbortSignal): Promise<void>
     progress(recordingId, sections.length / (sections.length + 1))
 
     // One section needs no reduction; its own summary is the recording's.
-    let summary = summaries[0]
-    if (summaries.length > 1) {
-      const reduced = parseResponse(await ask(reducePrompt(summaries), model, signal))
-      // A failed reduction still beats no notes: fall back to the joined parts.
-      summary = reduced?.summary ?? summaries.join(' ')
-    }
+    const summary =
+      summaries.length > 1 ? await reduce(summaries, model, signal) : summaries[0]
 
     // Key points keep the section-level quotes, which are verified against the
     // transcript itself. The reduction pass quotes *summaries*, not the
     // recording, so its key points would resolve to nothing.
-    const top = keyPoints.slice(0, 6)
+    const top = spreadKeyPoints(keyPointsBySection)
 
     if (!saveNotes(recordingId, summary, top, model, NOTES_PROMPT_VERSION, revision)) {
       console.warn(`[notes] discarded a result for ${recordingId}: the transcript changed while it was generating`)
       settleUnfinished(recordingId)
       return
     }
-    console.log(`[notes] saved {"sections":${sections.length},"keyPoints":${top.length},"model":"${model}"}`)
+    console.log(
+      `[notes] saved {"sections":${sections.length},"skippedSections":${skippedSections},"keyPoints":${top.length},"model":"${model}"}`
+    )
   }
 }
 
@@ -166,6 +264,7 @@ export function enqueueNotes(recordingId: string): void {
   if (jobQueue.isActive(recordingId)) return
 
   const controller = new AbortController()
+  const queuedAt = performance.now()
   markGenerating(recordingId)
   publish(recordingId)
 
@@ -173,6 +272,8 @@ export function enqueueNotes(recordingId: string): void {
     recordingId,
     controller,
     run: async () => {
+      const startedAt = performance.now()
+      console.info(`[notes] queue wait ${Math.round(startedAt - queuedAt)}ms`)
       try {
         await generate(recordingId, controller.signal)
       } catch (err) {
@@ -184,6 +285,7 @@ export function enqueueNotes(recordingId: string): void {
           markFailed(recordingId, message)
         }
       } finally {
+        console.info(`[notes] job elapsed ${Math.round(performance.now() - startedAt)}ms`)
         progress(recordingId, null)
         publish(recordingId)
       }

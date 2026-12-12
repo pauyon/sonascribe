@@ -30,3 +30,5 @@ That clean fixture is solo read speech, so it cannot support a quality claim abo
 [model-load-cost.md](model-load-cost.md) separates per-process startup from inference, which is what PERF-03 makes the persistent-worker question conditional on. It closes that question as not worthwhile.
 
 [window-cut-comparison.md](window-cut-comparison.md) answers PERF-03's other open question with `compare-window-cuts.mjs`: VAD-guided boundaries against the current amplitude cuts, using the pyannote model already shipped for diarization. Better placement is worth 2.3 WER points on the clean fixture, and the degraded one exposes that `silencedetect` finds no silence at all in continuous babble. Neither result was adopted — the segmentation pass costs more than a whole CUDA transcription.
+
+[notes-long-latency-audit.md](notes-long-latency-audit.md) measures the current Ollama notes path on a synthetic 73.5-minute transcript and separates queue, model load, prompt, and output-generation costs. Its raw token and timing data are in `notes-production-73m.json`.

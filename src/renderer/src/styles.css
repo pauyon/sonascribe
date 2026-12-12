@@ -29,10 +29,6 @@
      summary and its key points read as two kinds of thing at a glance.
      Deliberately desaturated: this is generated text sitting above the
      transcript, and it must not out-shout the record it came from. */
-  --note-summary-bg: #faf3dd;
-  --note-summary-border: #ecdfb4;
-  --note-points-bg: #f0edfa;
-  --note-points-border: #ddd6f3;
   /* Raised and hover kept as their own tokens: on light they are barely tinted,
      on dark they have to lift away from the page, and callers should not care. */
   --bg-raised: #ffffff;
@@ -128,10 +124,6 @@
 :root[data-theme='dark'] {
   --bg: #101827;
   --surface: #172033;
-  --note-summary-bg: #413713;
-  --note-summary-border: #52461c;
-  --note-points-bg: #2e2a44;
-  --note-points-border: #3b3658;
   --bg-raised: #172033;
   --bg-hover: #1e2a3f;
   --border: #2a3547;
@@ -571,6 +563,9 @@ body {
 .page__subtitle {
   display: flex;
   align-items: center;
+  /* Wraps rather than widening the header: this row now carries a pill, a
+     date, a duration and a work-state phrase. */
+  flex-wrap: wrap;
   gap: 10px;
   margin: 6px 0 0;
   color: var(--text-muted);
@@ -580,6 +575,13 @@ body {
 
 .page__meta {
   color: var(--text-muted);
+}
+
+/* Separates the facts in that row. On the first one there is nothing to
+   separate it from, and after a wrap the gap already does the work. */
+.page__meta + .page__meta::before {
+  content: '·';
+  margin-right: 10px;
 }
 
 .page__back {
@@ -3041,6 +3043,13 @@ button.settings-card__row--link:hover {
   gap: 10px;
 }
 
+/* The answer while it is still being written. Dimmed so it reads as
+   in-progress rather than final — the citations are not in yet, and the
+   resolved answer replaces this text when it arrives. */
+.ask__answer--streaming {
+  color: var(--text-muted);
+}
+
 .ask__answer {
   flex: 1;
   margin: 0;
@@ -4256,9 +4265,17 @@ select {
      word. Without this it sets the header's minimum width and starves the
      action buttons beside it, which then overflow onto the rail. Let it
      break mid-word instead; the header is the one place a title has to
-     yield. */
+     yield. Do not remove this to stop the wrapping — the wrapping is the
+     fix. The clamp below bounds how far it can go. */
   overflow-wrap: anywhere;
   min-width: 0;
+  /* Two lines, then stop: a 90-character filename would otherwise push the
+     player down the page. The full value is still reachable by Rename, and
+     on hover. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .page__title-row {
@@ -4322,6 +4339,26 @@ select {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* Says which kind of text this is. A generated summary and the transcript’s
+   own opening words read the same on a card otherwise, and only one of them
+   is a claim about the recording rather than a quotation from it. */
+.rec__preview-label {
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rec__preview-note {
+  margin-left: 6px;
+  color: var(--warn-text);
+  font-size: var(--fs-caption);
 }
 
 .rec__foot {
@@ -5221,27 +5258,57 @@ label.toolbar__toggle {
 /* Recording notes — a saved summary above the transcript. Deliberately quiet:
    generated text sits below the player and above the record it came from, and
    must never look more authoritative than the transcript itself. */
+/* One calm reading surface. The summary and key points were an amber and a
+   purple field, which competed with the transcript and the player for
+   attention — generated text should not be the loudest thing on the page.
+   The restraint moved to the time chips and the active tab instead. */
 .notes-card {
   margin: 16px 0 8px;
   padding: 18px 20px;
-  border: 1px solid var(--note-summary-border);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: var(--note-summary-bg);
+  background: var(--bg-raised);
 }
 
-/* The key points are a different kind of content from the prose summary —
-   discrete claims, each with a time — so they get their own field rather than
-   sitting as a list inside it. */
+/* Key points are a different kind of content from the prose summary —
+   discrete claims, each with a time — so they keep their own field, now
+   separated by spacing and a heading rather than by a colour. */
 .notes-card--points {
   margin-top: 10px;
-  border-color: var(--note-points-border);
-  background: var(--note-points-bg);
 }
 
-/* Setup, failure and in-progress states carry no content worth colouring. */
+/* Setup, failure and in-progress states carry no content worth a surface. */
 .notes-card--plain {
-  border-color: var(--border);
   background: var(--surface);
+}
+
+/* Roughly 70 characters, the comfortable measure for prose. The transcript
+   has its own rhythm; a wide summary paragraph reads like a wall. */
+.notes-card__summary {
+  max-width: 68ch;
+}
+
+.notes-card__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* Controls that act on the transcript, below the tab row rather than in the
+   page header. The header row sets the header’s width, and crowding it was
+   what let the buttons spill onto the rail. */
+.transcript-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 10px;
+  min-width: 0;
+}
+
+/* The toolbar already supplies the gap above it. */
+.transcript-toolbar:empty {
+  display: none;
 }
 
 /* Switches the body between the summary and the transcript. Both stay mounted
@@ -5254,6 +5321,9 @@ label.toolbar__toggle {
 }
 
 .content-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   padding: 6px 16px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -5275,9 +5345,27 @@ label.toolbar__toggle {
   font-weight: 600;
 }
 
+/* A summary that finished while the user was reading the transcript. The
+   whole notification is this dot, so it has to survive the selected pill’s
+   inverted colors — currentColor does that in both themes. */
+.content-tab__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent, currentColor);
+  flex: none;
+}
+
+.content-tab[aria-selected='true'] .content-tab__dot {
+  background: currentColor;
+}
+
 .notes-card__head {
   display: flex;
   align-items: center;
+  /* Wraps rather than crushing the buttons: the head carries a title, a
+     staleness pill and up to two actions. */
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -5288,8 +5376,15 @@ label.toolbar__toggle {
   font-weight: 600;
 }
 
-.notes-card__head .btn {
+.notes-card__head > .btn {
   margin-left: auto;
+}
+
+.notes-card__stale-note {
+  margin: 10px 0 0;
+  max-width: 68ch;
+  font-size: var(--fs-caption);
+  color: var(--warn-text);
 }
 
 .notes-card__stale {
@@ -5342,15 +5437,77 @@ label.toolbar__toggle {
   line-height: 1.5;
 }
 
+/* The one place the notes take a colour: a chip that reads as "this is a
+   moment you can jump to". `--accent-text`, not `--accent`: the latter is the
+   fill colour for buttons and measured 3.32:1 here against --accent-soft at
+   12px, under the 4.5 AA needs for text this size. */
 .notes-card__point-time {
   flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: var(--fs-caption);
-  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* A key point and its evidence are one row: the point seeks, the toggle
+   reveals the passage it came from. The quote was a `title` tooltip before,
+   which no touch or keyboard user could reach. */
+.notes-card__point-row {
+  padding-bottom: 2px;
+}
+
+.notes-card__source-toggle {
+  margin-left: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.notes-card__source-toggle:hover,
+.notes-card__source-toggle:focus-visible {
+  color: var(--text);
+}
+
+.notes-card__source {
+  margin: 6px 0 8px 8px;
+  padding: 8px 12px;
+  /* currentColor at low alpha, so this reads on the key-points surface in
+     both themes without a token of its own. */
+  border-left: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  font-size: var(--fs-caption);
+  line-height: 1.55;
+}
+
+.notes-card__source-note {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
 }
 
 .notes-card__meta {
   margin: 12px 0 0;
   font-size: var(--fs-caption);
   color: var(--text-muted);
+}
+
+/* Text for assistive technology only: present in the accessible name, not
+   on screen. Clipped rather than `display: none`, which would remove it. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

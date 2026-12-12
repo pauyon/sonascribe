@@ -1051,6 +1051,15 @@ const ollamaMock = createServer((request, response) => {
     if (chatMode === 'notes') {
       return response.end(json({ message: { role: 'assistant', content: notesReply } }))
     }
+    if (chatMode === 'stream') {
+      // Ollama streams newline-delimited JSON, one object per fragment, the
+      // last carrying done:true and the run timings.
+      response.setHeader('Content-Type', 'application/x-ndjson')
+      for (const chunk of ['The ', 'fixture ', 'says ', 'hello.']) {
+        response.write(json({ message: { role: 'assistant', content: chunk } }) + '\n')
+      }
+      return response.end(json({ message: { role: 'assistant', content: '' }, done: true, eval_count: 4 }) + '\n')
+    }
     return response.end(chatMode === 'malformed'
       ? json({ message: {} })
       : json({ message: { role: 'assistant', content: 'The fixture says hello.' } }))
@@ -1096,6 +1105,27 @@ const malformedAsk = await evaluate(client, `window.api.invoke('ask:ask', {
 }).then(() => 'RESOLVED').catch((e) => 'REJECTED: ' + e.message)`)
 check('Ask rejects a malformed Ollama chat response',
   String(malformedAsk).includes('invalid chat response'))
+
+// Streaming: the answer should arrive in fragments over ask:token while the
+// invoke is still pending, and still resolve with the whole thing.
+chatMode = 'stream'
+await evaluate(client, `
+  window.__smokeTokens = []
+  window.api.on('ask:token', (f) => window.__smokeTokens.push(f))
+  window.__smokeStreamed = window.api.invoke('ask:ask', {
+    requestId: 'smoke-stream', question: 'What does the fixture say?', recordingId: ${json(tone.id)}
+  })
+  'started'
+`)
+const streamedAsk = await evaluate(client, `window.__smokeStreamed`)
+const streamedTokens = await evaluate(client, `window.__smokeTokens`)
+check('a streamed answer resolves with the whole text',
+  streamedAsk?.answer === 'The fixture says hello.', json(streamedAsk?.answer))
+check('the answer arrives as fragments on ask:token, tagged with its request',
+  streamedTokens.length === 4 &&
+    streamedTokens.every((f) => f.requestId === 'smoke-stream') &&
+    streamedTokens.map((f) => f.chunk).join('') === 'The fixture says hello.',
+  json(streamedTokens.map((f) => f.chunk)))
 
 const oversizedAsk = await evaluate(client, `window.api.invoke('ask:ask', {
   requestId: 'smoke-oversized', question: 'X'.repeat(8001), recordingId: ${json(tone.id)}

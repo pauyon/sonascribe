@@ -435,7 +435,11 @@ const handlers: Handlers = {
     const controller = new AbortController()
     activeAsks.set(requestId, controller)
     try {
-      return await answerQuestion(question, recordingId, controller.signal)
+      // Fragments are pushed as they arrive; the resolved value is still the
+      // whole answer, so a window that missed an event loses nothing.
+      return await answerQuestion(question, recordingId, controller.signal, (chunk) => {
+        emit('ask:token', { requestId, chunk })
+      })
     } finally {
       activeAsks.delete(requestId)
     }

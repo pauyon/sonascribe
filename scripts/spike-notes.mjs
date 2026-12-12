@@ -122,7 +122,10 @@ const SYSTEM = [
   'Return only the requested JSON.'
 ].join(' ')
 
+const callTimings = []
+
 async function chat(prompt, signal) {
+  const started = Date.now()
   const res = await fetch(`${SERVER}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -140,6 +143,19 @@ async function chat(prompt, signal) {
   })
   if (!res.ok) throw new Error(`ollama ${res.status}: ${(await res.text()).slice(0, 200)}`)
   const body = await res.json()
+  const timing = {
+    elapsedMs: Date.now() - started,
+    loadMs: Math.round((body.load_duration ?? 0) / 1e6),
+    promptEvalMs: Math.round((body.prompt_eval_duration ?? 0) / 1e6),
+    evalMs: Math.round((body.eval_duration ?? 0) / 1e6),
+    promptTokens: body.prompt_eval_count ?? null,
+    outputTokens: body.eval_count ?? null,
+    promptChars: prompt.length
+  }
+  callTimings.push(timing)
+  console.log(`  call ${callTimings.length}: ${timing.elapsedMs}ms ` +
+    `(load ${timing.loadMs}, prompt ${timing.promptEvalMs}, output ${timing.evalMs}; ` +
+    `${timing.promptTokens ?? '?'} in / ${timing.outputTokens ?? '?'} out)`)
   return String(body?.message?.content ?? '')
 }
 
@@ -289,6 +305,7 @@ async function main() {
     sections: sections.length,
     sectionChars: SECTION_CHARS,
     peakOllamaRssMb: peakRss,
+    callTimings,
     averages: {
       elapsedMs: Math.round(avg((r) => r.elapsedMs)),
       validJsonRate: Number(avg((r) => r.validJsonRate).toFixed(3)),

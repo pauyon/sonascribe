@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { api, useQuery } from '../lib/api'
 import { useTheme, type ThemePreference } from '../lib/useTheme'
 import LogViewer from '../components/LogViewer'
@@ -17,6 +18,23 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
  * only settings that don't belong on the Record screen next to what they
  * affect. */
 export default function Settings(): React.JSX.Element {
+  const location = useLocation()
+  /**
+   * Where to offer a way back to, when something sent the user here.
+   *
+   * The label is derived from the path rather than carried in the link, so a
+   * caller only has to say where it came from. Anything unrecognized is
+   * ignored: this is a convenience, and a bogus `from` should do nothing at
+   * all rather than offer a broken link.
+   */
+  const back = ((): { to: string; label: string } | null => {
+    const from = (location.state as { from?: unknown } | null)?.from
+    if (typeof from !== 'string') return null
+    if (from.startsWith('/recordings/')) return { to: from, label: 'Back to the recording' }
+    if (from === '/ask') return { to: from, label: 'Back to Ask' }
+    return null
+  })()
+
   const { data: storage, error, refetch } = useQuery('storage:get')
   const { data: appInfo } = useQuery('app:info')
   const { preference, setPreference } = useTheme()
@@ -57,6 +75,15 @@ export default function Settings(): React.JSX.Element {
     <div className="page">
       <header className="page__header">
         <div>
+          {/* Somebody sent here to pick a chat model came from a recording or
+              from Ask, and wants to go back to the thing they were doing — the
+              sidebar only offers the library. The origin travels in the link’s
+              own state, so this page stays unaware of what sent them. */}
+          {back && (
+            <Link className="page__back" to={back.to}>
+              ← {back.label}
+            </Link>
+          )}
           <h1>Settings</h1>
           <p className="page__subtitle">
             Storage, transcription, and knowledge base

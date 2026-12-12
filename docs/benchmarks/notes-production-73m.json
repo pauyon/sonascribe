@@ -1,0 +1,154 @@
+{
+  "model": "llama3.2:3b",
+  "fixture": "five repetitions of public LibriSpeech reference",
+  "durationMs": 4409255,
+  "transcriptChars": 67570,
+  "sections": 12,
+  "calls": [
+    {
+      "label": "section-1",
+      "elapsedMs": 9842,
+      "inputChars": 5967,
+      "outputChars": 1250,
+      "loadMs": 5,
+      "promptEvalMs": 1277,
+      "outputEvalMs": 8287,
+      "promptTokens": 1894,
+      "outputTokens": 333
+    },
+    {
+      "label": "section-2",
+      "elapsedMs": 9654,
+      "inputChars": 6022,
+      "outputChars": 1268,
+      "loadMs": 5,
+      "promptEvalMs": 1165,
+      "outputEvalMs": 8355,
+      "promptTokens": 1931,
+      "outputTokens": 333
+    },
+    {
+      "label": "section-3",
+      "elapsedMs": 12480,
+      "inputChars": 5987,
+      "outputChars": 1704,
+      "loadMs": 6,
+      "promptEvalMs": 1134,
+      "outputEvalMs": 11209,
+      "promptTokens": 1887,
+      "outputTokens": 445
+    },
+    {
+      "label": "section-4",
+      "elapsedMs": 10927,
+      "inputChars": 6013,
+      "outputChars": 1591,
+      "loadMs": 8,
+      "promptEvalMs": 1183,
+      "outputEvalMs": 9592,
+      "promptTokens": 1952,
+      "outputTokens": 379
+    },
+    {
+      "label": "section-5",
+      "elapsedMs": 11842,
+      "inputChars": 6006,
+      "outputChars": 1500,
+      "loadMs": 6,
+      "promptEvalMs": 1149,
+      "outputEvalMs": 10542,
+      "promptTokens": 1888,
+      "outputTokens": 417
+    },
+    {
+      "label": "section-6",
+      "elapsedMs": 8381,
+      "inputChars": 5975,
+      "outputChars": 1163,
+      "loadMs": 6,
+      "promptEvalMs": 1173,
+      "outputEvalMs": 7063,
+      "promptTokens": 1929,
+      "outputTokens": 279
+    },
+    {
+      "label": "section-7",
+      "elapsedMs": 11551,
+      "inputChars": 6044,
+      "outputChars": 1543,
+      "loadMs": 6,
+      "promptEvalMs": 1176,
+      "outputEvalMs": 10214,
+      "promptTokens": 1925,
+      "outputTokens": 402
+    },
+    {
+      "label": "section-8",
+      "elapsedMs": 8050,
+      "inputChars": 6043,
+      "outputChars": 1055,
+      "loadMs": 5,
+      "promptEvalMs": 1179,
+      "outputEvalMs": 6730,
+      "promptTokens": 1915,
+      "outputTokens": 265
+    },
+    {
+      "label": "section-9",
+      "elapsedMs": 8991,
+      "inputChars": 6040,
+      "outputChars": 1136,
+      "loadMs": 7,
+      "promptEvalMs": 1178,
+      "outputEvalMs": 7629,
+      "promptTokens": 1940,
+      "outputTokens": 298
+    },
+    {
+      "label": "section-10",
+      "elapsedMs": 10408,
+      "inputChars": 5929,
+      "outputChars": 1345,
+      "loadMs": 6,
+      "promptEvalMs": 1139,
+      "outputEvalMs": 9136,
+      "promptTokens": 1879,
+      "outputTokens": 357
+    },
+    {
+      "label": "section-11",
+      "elapsedMs": 12498,
+      "inputChars": 5968,
+      "outputChars": 1440,
+      "loadMs": 8,
+      "promptEvalMs": 1175,
+      "outputEvalMs": 11167,
+      "promptTokens": 1933,
+      "outputTokens": 434
+    },
+    {
+      "label": "section-12",
+      "elapsedMs": 9529,
+      "inputChars": 2906,
+      "outputChars": 1440,
+      "loadMs": 8,
+      "promptEvalMs": 540,
+      "outputEvalMs": 8835,
+      "promptTokens": 955,
+      "outputTokens": 366
+    },
+    {
+      "label": "reduce",
+      "elapsedMs": 11599,
+      "inputChars": 4794,
+      "outputChars": 1938,
+      "loadMs": 45,
+      "promptEvalMs": 719,
+      "outputEvalMs": 10734,
+      "promptTokens": 1119,
+      "outputTokens": 440
+    }
+  ],
+  "completed": true,
+  "totalElapsedMs": 135752
+}

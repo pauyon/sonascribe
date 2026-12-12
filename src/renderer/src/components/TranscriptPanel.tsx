@@ -214,7 +214,14 @@ export default function TranscriptPanel({
   }, [utterances, currentMs])
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    // Smooth by default, instant for anybody whose system asks for less
+    // motion — this fires on every line change while audio plays, which is
+    // exactly the kind of repeated movement that setting exists for.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    activeRef.current?.scrollIntoView({
+      block: 'center',
+      behavior: reduced ? 'auto' : 'smooth'
+    })
   }, [activeId])
 
   if (utterances.length === 0) {

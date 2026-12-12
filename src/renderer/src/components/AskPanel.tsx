@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import type { AskCitation, AskResult } from '@shared/ollama'
-import { api, useQuery } from '../lib/api'
+import { api, useEvent, useQuery } from '../lib/api'
 import { formatDuration } from '../lib/format'
 import { useCopyToClipboard } from '../lib/useCopyToClipboard'
 import Icon from './Icon'
@@ -25,9 +25,13 @@ export default function AskPanel({
   /** Navigates to a different recording and seeks there once it loads. */
   onNavigateToRecording?: (recordingId: string, ms: number) => void
 }): React.JSX.Element {
+  /** Where the setup link below should return to — see routes/Settings.tsx. */
+  const { pathname } = useLocation()
   const [question, setQuestion] = useState('')
   const [result, setResult] = useState<AskResult | null>(null)
   const [loading, setLoading] = useState(false)
+  /** The answer so far, while it is still being generated. */
+  const [streaming, setStreaming] = useState('')
   const [error, setError] = useState<string | null>(null)
   const activeRequest = useRef<string | null>(null)
   const { copyState, copy, reset } = useCopyToClipboard()
@@ -39,6 +43,14 @@ export default function AskPanel({
     activeRequest.current = null
   }, [])
 
+  // Every window hears every event, and this panel is mounted twice in the
+  // app — once per recording, once library-wide — so the request id is what
+  // decides whether a fragment belongs here.
+  useEvent('ask:token', (fragment) => {
+    if (fragment.requestId !== activeRequest.current) return
+    setStreaming((soFar) => soFar + fragment.chunk)
+  })
+
   async function ask(): Promise<void> {
     const trimmed = question.trim()
     if (!trimmed || loading) return
@@ -46,9 +58,12 @@ export default function AskPanel({
     const requestId = crypto.randomUUID()
     activeRequest.current = requestId
     setError(null)
+    setStreaming('')
     reset()
     try {
       const response = await api.invoke('ask:ask', { question: trimmed, recordingId, requestId })
+      // The resolved answer replaces the streamed text rather than appending
+      // to it: this is the whole answer, trimmed, and it carries the citations.
       if (activeRequest.current === requestId) setResult(response)
     } catch (err) {
       if (activeRequest.current === requestId) {
@@ -93,7 +108,9 @@ export default function AskPanel({
         <h2>Set up Ask</h2>
         <p>{setupMessage}</p>
         <div className="empty__actions">
-          <Link className="btn btn--primary" to="/settings">Knowledge Base settings</Link>
+          <Link className="btn btn--primary" to="/settings" state={{ from: pathname }}>
+            Knowledge Base settings
+          </Link>
           {indexStatus.chunkCount === 0 && <Link className="btn" to="/library">Go to Library</Link>}
         </div>
       </div>
@@ -131,13 +148,35 @@ export default function AskPanel({
 
       {error && <div className="banner banner--error">{error}</div>}
 
-      {loading && <p className="ask__loading">Thinking… <button type="button" className="btn" onClick={() => {
-        if (activeRequest.current) void api.invoke('ask:cancel', { requestId: activeRequest.current })
-        activeRequest.current = null
-        setLoading(false)
-        setResult(null)
-        setError('Question cancelled')
-      }}>Cancel</button></p>}
+      {loading && (
+        <>
+          <p className="ask__loading">
+            {streaming ? 'Answering…' : 'Thinking…'}{' '}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                if (activeRequest.current) void api.invoke('ask:cancel', { requestId: activeRequest.current })
+                activeRequest.current = null
+                setLoading(false)
+                setResult(null)
+                setStreaming('')
+                setError('Question cancelled')
+              }}
+            >
+              Cancel
+            </button>
+          </p>
+          {/* The answer as it is written. `aria-live="polite"` rather than
+              assertive: a screen reader should not have every fragment
+              interrupt it, and the finished answer is announced below. */}
+          {streaming && (
+            <p className="ask__answer ask__answer--streaming" aria-live="polite">
+              {streaming}
+            </p>
+          )}
+        </>
+      )}
 
       {result && !loading && (
         <div className="ask__result">

@@ -46,6 +46,8 @@ export default function RecordingCard({
 
   const playable = recording.sourcePath != null && recording.status === 'ready'
   const named = !AUTO_TITLE.test(recording.title)
+  /** A saved summary is only a preview while it still describes this transcript. */
+  const showSummary = Boolean(recording.summaryPreview) && !recording.summaryStale
 
   // Only one card plays at a time — but only another card actually claiming
   // playback stops this one. Testing "am I the chosen card" instead treats
@@ -128,8 +130,11 @@ export default function RecordingCard({
             <h2 className="rec__title"><button type="button" className="rec__title-link" onClick={() => onOpen(recording.id)}>{recording.title}</button></h2>
           )}
           {/* The generated titles already read "Recording <date> <time>", so a
-              stamp under one of those would say the same thing twice. */}
-          {!named && <span className="rec__stamp">{formatDate(recording.createdAt)}</span>}
+              stamp under one of those says the same thing twice. A title
+              somebody chose says nothing about when it was made, so that is
+              where the stamp earns its place. (This test used to be inverted,
+              which gave the date to exactly the cards that already had it.) */}
+          {named && <span className="rec__stamp">{formatDate(recording.createdAt)}</span>}
         </div>
 
         <div className="rec__actions">
@@ -141,11 +146,28 @@ export default function RecordingCard({
       {(recording.status === 'failed' || recording.error) && (
         <p className="rec__note">{recording.error ?? 'Nothing was saved.'}</p>
       )}
-      {/* A hint of what the recording is about, from its transcript — only
-          worth showing once one exists, and not while a stale one from
-          before a re-transcription might be misleading mid-run. */}
-      {recording.transcriptPreview && recording.transcriptStatus === 'ready' && (
-        <p className="rec__preview">{recording.transcriptPreview}</p>
+      {/* A hint of what the recording is about — only worth showing once a
+          transcript exists, and not while a stale one from before a
+          re-transcription might be misleading mid-run.
+
+          A current saved summary goes first: it says what the recording was
+          about, where the transcript’s opening words only say how it began.
+          A summary older than the transcript is not shown as if it were
+          current — the excerpt takes over and the card says why. */}
+      {recording.transcriptStatus === 'ready' && showSummary && (
+        <p className="rec__preview">
+          <span className="rec__preview-label">Summary</span>
+          {recording.summaryPreview}
+        </p>
+      )}
+      {recording.transcriptStatus === 'ready' && !showSummary && recording.transcriptPreview && (
+        <p className="rec__preview">
+          <span className="rec__preview-label">Transcript excerpt</span>
+          {recording.transcriptPreview}
+          {recording.summaryStale && (
+            <span className="rec__preview-note">Summary needs update</span>
+          )}
+        </p>
       )}
 
       <div className="rec__foot">
